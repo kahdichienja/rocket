@@ -46,6 +46,27 @@ class InterventionCoverage:
     applicable_schemes: tuple[str, ...]
     fund: str = ""
     sub_benefit_code: str = ""
+    needs_manual_preauth_approval: bool = False
+    """SHA's own mark that this intervention's pre-auth is the **elective** kind.
+
+    Sits here, among the defaulted fields, rather than beside `needs_preauth` where it belongs:
+    every existing caller constructs this positionally and moving the boundary would break them.
+
+    `needs_preauth` is deliberately the *union* of this and SHA's `needsPreauth` — "does anything
+    need approving" is the question a billing screen asks, and answering it wrongly lets a line be
+    sent that SHA will refuse. But the union alone cannot answer the *other* question, and this
+    field was being parsed and then dropped, so nothing downstream could:
+
+    * `needsPreauth: true, needsManualPreauthApproval: false` — DHA's scenarios 2 and 5. The pre-auth
+      is raised inside the visit and processed directly. **There is no doctor approval step.**
+    * `needsManualPreauthApproval: true` — scenarios 3 and 4. The pre-auth is raised ahead of the
+      visit and passes through `PENDING_DOCTOR_APPROVAL`; a doctor must sign before SHA will look
+      at it.
+
+    Both doc copies name this as *the* field that tells those apart, at the moment the service is
+    chosen. Without it a desk discovers which flow it is on only after filing — which is to say,
+    after it is too late to tell the clinician their signature will be wanted.
+    """
     applicable_document_types: tuple[str, ...] = ()
     """Every type SHA will accept on a claim for this intervention.
 
@@ -78,6 +99,16 @@ class InterventionCoverage:
     is_multisession: bool = False
     """Renal and oncology courses: priced per session rather than per visit."""
     extra: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def is_elective_preauth(self) -> bool:
+        """Whether a pre-auth for this intervention goes through a doctor before SHA sees it.
+
+        Named rather than left as a bare flag because the question is asked in those words — *will
+        this one need the surgeon to sign?* — and because reading `needs_preauth` for it gives the
+        wrong answer on every ordinary fee-for-service intervention.
+        """
+        return self.needs_manual_preauth_approval
 
     @property
     def preauth_kind(self) -> str:

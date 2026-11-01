@@ -2,6 +2,36 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.52] — 2026-11-01
+
+Everything DHA's *Understanding Preauth Statuses* guide and its elective scenarios (3 and 4) say about
+a pre-authorisation, read from SHA's own answer instead of inferred.
+
+### Added
+- **`PreauthStatus`** — the eleven published statuses, grouped by *whose move it is*, which is the
+  distinction the guide draws and the one that was being lost. `CLARIFICATION_AFTER_AUTOMATIC_CHECKS` is
+  not a wait on SHA: it is SHA waiting on the facility, and a caller that reads it as "pending" waits for
+  ever. Lenient like the other server vocabularies — an unpublished state survives as itself and must not
+  read as the one state that unblocks billing.
+- **`Preauthorization.is_approved` / `.needs_clarification` / `.doctor_request_failed`**, and
+  **`.preauth_notes`** — what SHA said it wants, read from whichever of seven keys DHA used, de-duplicated
+  because a note repeated across entries reads as three different problems.
+- **`InterventionCoverage.needs_manual_preauth_approval`** and **`.is_elective_preauth`**. This is the
+  field both doc copies name as the one that tells an elective pre-auth from an in-visit one, at the
+  moment the service is chosen — and it was being parsed and then dropped, so nothing downstream could
+  tell scenarios 3 and 4 from 2 and 5. `needs_preauth` stays the *union* of the two, because "does
+  anything need approving" is the question a billing screen asks.
+- `AliasChoices` on all five preauth-kind flags, so `requiresRadiologyPreauth` and `isImagingPreauth`
+  reach the same field whichever spelling DHA sends.
+
+### Changed
+- **`Preauthorization.is_submitted` → `.has_reached_payer`**, and it now answers that question correctly.
+  It was defined as "anything that is not a draft", which is wrong twice: DHA files `CANCELLED` as
+  "stopped **before** submission", and the entire doctor-approval loop sits before the payer sees
+  anything. The first version of the test encoded the same misreading, so it passed.
+- `PreauthRequest` refuses to be built without a doctor, rather than being refused by SHA after the form
+  has been filled in.
+
 ## [0.1.51] — 2026-10-29
 
 ### Fixed

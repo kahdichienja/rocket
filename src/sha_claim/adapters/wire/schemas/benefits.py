@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 
 from sha_claim.adapters.wire.schemas.common import WireModel
 
@@ -44,11 +44,48 @@ class InterventionWire(WireModel):
     #: A *different* list, for the claim rather than the pre-auth: `{key, label, anyOf}` entries.
     required_claim_documents: list[dict[str, Any]] = Field(default_factory=list)
     #: Which specialised pre-auth form SHA expects. Stated outright, so nothing has to be inferred.
-    requires_surgical_preauth: bool = False
-    requires_renal_preauth: bool = False
-    requires_oncology_preauth: bool = False
-    requires_radiology_preauth: bool = False
-    requires_optical_preauth: bool = False
+    #:
+    #: **Two spellings are accepted on purpose.** The UAT capture in `tests/fixtures/interventions.json`
+    #: says `requiresSurgicalPreauth` / `requiresRadiologyPreauth`, and so do DHA's process pages — but
+    #: the AfyaConnect scenario pages tabulate the same flags as `isSurgicalPreauth` / `isImagingPreauth`.
+    #: Note that the imaging one differs in the *word* as well as the prefix.
+    #:
+    #: Picking one and being wrong fails silently and clinically. `WireModel` is `extra="allow"`, so an
+    #: unrecognised spelling lands in `extra`, every flag stays `False`, `preauth_kind` answers `NORMAL`,
+    #: and a surgeon is handed the normal form — which has no anaesthesia type and no surgery date. The
+    #: pre-auth is then refused, or worse accepted, for want of fields nobody was asked for.
+    #:
+    #: So both are read. If DHA ever settles on one, this keeps working either way.
+    requires_surgical_preauth: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "requiresSurgicalPreauth", "isSurgicalPreauth", "requires_surgical_preauth"
+        ),
+    )
+    requires_renal_preauth: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("requiresRenalPreauth", "isRenalPreauth", "requires_renal_preauth"),
+    )
+    requires_oncology_preauth: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "requiresOncologyPreauth", "isOncologyPreauth", "requires_oncology_preauth"
+        ),
+    )
+    #: `isImagingPreauth` is not a typo for the alias above it — the scenario page renames radiology
+    #: to imaging as well as changing the prefix.
+    requires_radiology_preauth: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "requiresRadiologyPreauth", "isImagingPreauth", "isRadiologyPreauth", "requires_radiology_preauth"
+        ),
+    )
+    requires_optical_preauth: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "requiresOpticalPreauth", "isOpticalPreauth", "requires_optical_preauth"
+        ),
+    )
     is_multisession: bool = False
 
 

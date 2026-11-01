@@ -29,6 +29,10 @@ class PreauthorizationWire(WireModel):
     description: str = ""
     countdown: int | None = None
     provider_currency: str = ""
+    #: Why SHA refused it, or what they want attached. Typed loosely on purpose: the portal types
+    #: it as a bare list with no inner schema, no guide shows an example and none has been seen on
+    #: UAT, so `_notes_text` in the mapper reads whatever arrives rather than this asserting a shape.
+    preauth_notes: Any = None
     #: SHA's own mark that this pre-auth was raised ahead of the visit it is for.
     #:
     #: Read-only. There is no elective *endpoint* and no elective field on the create request — the whole

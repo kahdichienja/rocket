@@ -247,6 +247,14 @@ class PreauthRequest:
             raise ValueError("at least one item is required")
         if not self.diagnoses:
             raise ValueError("at least one diagnosis is required")
+        if not self.doctors:
+            # DHA states it twice: the pre-auth payload "must include doctor information", and the
+            # normal-preauth preconditions want "at least one doctor with a valid licence". The
+            # server refuses a request without one, so refusing here only moves the same failure to
+            # where the caller can still do something about it — before the attachments are read
+            # and uploaded. Required for a *normal* pre-auth too, which is the confusing part: no
+            # doctor **approves** a non-elective pre-auth, but one must still be named on it.
+            raise ValueError("at least one doctor is required")
         object.__setattr__(self, "provider_notification_email", self.provider_notification_email.strip())
 
     @property
@@ -297,7 +305,85 @@ class Preauthorization:
     and SHA marks it elective itself.
     """
     record_id: int | None = None
+    preauth_notes: str = ""
+    """SHA's own words about this pre-auth, flattened to one line.
+
+    DHA's status guide says a refusal "usually gives a reason in `preauthNotes`", and it is the only
+    place that reason exists. On a clarification it is not a reason but an *instruction* — which
+    document is missing, which code is wrong — so a caller that drops it leaves the facility unable
+    to do the one thing that would unblock the claim.
+
+    The wire shape is unpublished (the portal types it as a bare list), so `_notes_text` reads every
+    plausible shape and yields `""` where it recognises none. Empty means "SHA said nothing we could
+    read", never "SHA said nothing".
+    """
     extra: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def is_approved(self) -> bool:
+        """Approved outright — the only state in which a line may be billed against this.
+
+        Mirrors `ElectivePreauth.is_approved`, and exists for the same reason: `status` is raw
+        server vocabulary, SHA spells approval several ways, and the cost of reading a pending one
+        as approved is a claim refused after the service was given.
+
+        **`FINALISED` is one of those spellings** and is the one DHA's fee-for-service scenarios end
+        on. It contains no `APPROV`, which is exactly how it once read as unapproved.
+
+        Refusal is tested first, and must stay first: `REJECTED_AFTER_APPROVAL` carries both
+        `REJECT` and `APPROVAL`, and reversing the two would make a revoked approval billable.
+        """
+        status = self.status.strip().upper()
+        if any(word in status for word in ("REJECT", "DECLIN", "CANCEL", "EXPIR")):
+            return False
+        granted = any(word in status for word in ("APPROV", "FINALIS", "FINALIZ"))
+        return granted and not any(w in status for w in ("PENDING", "AWAIT", "REQUEST"))
+
+    @property
+    def needs_clarification(self) -> bool:
+        """SHA's checks are waiting on **us**, not the other way round.
+
+        `CLARIFICATION_AFTER_AUTOMATIC_CHECKS` contains none of `PENDING`, `AWAIT`, `REQUEST` or
+        `REVIEW`, so every reasonable "is it still pending?" test reads it as an ordinary wait. It
+        is not: nothing moves until the facility attaches what was asked for and resubmits. Polling
+        this state for ever is the failure it exists to name.
+        """
+        return "CLARIFICATION" in self.status.strip().upper()
+
+    @property
+    def has_reached_payer(self) -> bool:
+        """Whether the payer has this request at all.
+
+        Named for the payer rather than called `is_submitted`, because "submitted" invites the
+        reading that cost this property its first version: everything that is not a draft. DHA's
+        status guide draws the line further along than that, and **two whole groups sit before it**:
+
+        * *Preparation*, which is `DRAFT`, `PENDING_SUBMISSION` — and `CANCELLED`, which the guide
+          defines as "the provider stopped the request **before submission**". A cancellation is
+          terminal, which is not the same as having been seen.
+        * *The doctor approval loop* — `DOCTOR_REQUEST_SENT`, `PENDING_DOCTOR_APPROVAL`,
+          `DOCTOR_REQUEST_FAILED`. The guide places these before "Submission and Active Phase" and
+          describes `ACTIVE` as the state that is "submitted to the Payer". A pre-auth waiting on a
+          doctor's signature has not been sent anywhere.
+
+        So the payer first holds it at `ACTIVE`, and from there through clarification to one of the
+        final outcomes. Anything unrecognised is assumed to have reached the payer: a state we have
+        never seen is far likelier to be a new payer-side one than a new local one, and this
+        property gates nothing — unlike `is_approved`, where the unknown case must stay conservative.
+        """
+        status = self.status.strip().upper()
+        if not status:
+            return False
+        if "DRAFT" in status or "PENDING_SUBMISSION" in status or "CANCEL" in status:
+            return False
+        # The doctor loop, in all three of its spellings.
+        return not ("DOCTOR" in status and any(w in status for w in ("REQUEST", "PENDING", "APPROVAL")))
+
+    @property
+    def doctor_request_failed(self) -> bool:
+        """The approval request never reached the doctor; it needs resending, not waiting out."""
+        status = self.status.strip().upper()
+        return "DOCTOR" in status and ("FAIL" in status or "ERROR" in status)
 
     def countdown_label(self) -> str:
         """`countdown` phrased so it cannot be mistaken for a deadline nobody verified.

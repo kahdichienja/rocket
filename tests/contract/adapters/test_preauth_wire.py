@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, datetime
 
+import pytest
+
 from sha_claim.adapters.wire import mappers, requests
 from sha_claim.adapters.wire.schemas.preauth import PreauthorizationWire
 from sha_claim.adapters.wire.transport import TimeoutKind
@@ -154,3 +156,26 @@ def test_preauthorization_maps_from_documented_camel_case() -> None:
     assert p.total_estimated == Money.kes(30000) and p.final_approved is None
     assert p.service_start is not None and p.service_start.utcoffset() is not None
     assert p.extra["preauthItems"] == [{"x": 1}]
+
+
+def test_a_preauth_without_a_doctor_is_refused_here_rather_than_by_sha() -> None:
+    """DHA requires doctor information on the payload — on a *normal* pre-auth too.
+
+    That is the confusing part and the reason this was missed: no doctor **approves** a
+    non-elective pre-auth, so "no doctor approval step" reads as "no doctor needed". One must still
+    be named on the request, and DHA's normal-preauth preconditions go further and want at least
+    one with a valid licence.
+
+    Refusing here only moves the server's own refusal to where the caller can still act on it —
+    before the attachments have been read off disk and uploaded.
+    """
+    with pytest.raises(ValueError, match="at least one doctor is required"):
+        request(doctors=())
+
+
+def test_items_and_diagnoses_are_still_required() -> None:
+    """The two that were already checked, so the new one cannot be read as replacing them."""
+    with pytest.raises(ValueError, match="at least one item is required"):
+        request(items=())
+    with pytest.raises(ValueError, match="at least one diagnosis is required"):
+        request(diagnoses=())

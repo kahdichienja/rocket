@@ -170,7 +170,13 @@ def to_intervention_coverage(w: InterventionWire) -> InterventionCoverage:
         code=InterventionCode(w.code),
         name=w.name,
         payment_mechanism=PaymentMechanism.parse(w.payment_mechanism),
+        # The union stays: "does anything need approving" is what a billing screen asks, and
+        # reading "no" when one is wanted lets a line be sent that SHA will refuse.
         needs_preauth=w.needs_preauth or w.needs_manual_preauth_approval,
+        # ...and the flag itself is carried too, because the union cannot say which *kind* of
+        # pre-auth this is, and it was previously parsed and discarded here. Being a declared
+        # field on the wire model, it did not even survive in `extra`.
+        needs_manual_preauth_approval=w.needs_manual_preauth_approval,
         needs_doctor_authorization=w.needs_doctor_authorization,
         access_point=w.access_point,
         overall_tariff=_money(w.overall_tariff),
@@ -353,6 +359,42 @@ def to_claim_attachment(w: ClaimAttachmentWire) -> ClaimAttachment:
     )
 
 
+def _notes_text(raw: object) -> str:
+    """`preauthNotes` flattened to one line, whatever shape DHA sent it in.
+
+    The field carries SHA's reason for a refusal and its instruction on a clarification, and it is
+    the only place either exists — but the portal publishes no inner schema for it, no guide shows
+    an example and none has been seen on UAT. So every plausible shape is read and anything
+    unrecognised yields `""`. Saying nothing is correct here; inventing a sentence would be putting
+    words in SHA's mouth on a clinical refusal.
+
+    De-duplicated because SHA repeats a note when a request is clarified more than once, and the
+    same sentence three times reads as three separate problems.
+    """
+
+    def one(entry: object) -> str:
+        if isinstance(entry, str):
+            return entry.strip()
+        if isinstance(entry, (int, float)) and not isinstance(entry, bool):
+            return str(entry)
+        if isinstance(entry, Mapping):
+            for key in ("note", "notes", "text", "message", "reason", "comment", "description"):
+                value = entry.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        return ""
+
+    if raw in (None, "", [], {}):
+        return ""
+    entries = raw if isinstance(raw, (list, tuple)) else [raw]
+    seen: dict[str, None] = {}
+    for entry in entries:
+        text = one(entry)
+        if text:
+            seen.setdefault(text, None)
+    return " · ".join(seen)
+
+
 def to_preauthorization(w: PreauthorizationWire) -> Preauthorization:
     currency = w.provider_currency or "KES"
     return Preauthorization(
@@ -377,6 +419,7 @@ def to_preauthorization(w: PreauthorizationWire) -> Preauthorization:
         countdown=w.countdown,
         is_elective=w.is_elective,
         record_id=w.id,
+        preauth_notes=_notes_text(w.preauth_notes),
         extra=w.unmodelled(),
     )
 

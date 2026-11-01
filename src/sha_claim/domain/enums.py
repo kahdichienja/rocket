@@ -155,6 +155,37 @@ class ClaimWorkflowState(LenientStrEnum):
     SUBMITTED = "SUBMITTED"
 
 
+class PreauthStatus(LenientStrEnum):
+    """Where a pre-authorisation stands, as DHA's *Understanding Preauth Statuses* guide files them.
+
+    Lenient, like the other server vocabularies: an unpublished state must survive as itself rather
+    than crash a billing run, and must not read as the one state that unblocks billing.
+
+    Grouped by whose move it is, because that is the distinction the guide draws and the one that
+    was being lost — `CLARIFICATION_AFTER_AUTOMATIC_CHECKS` is not a wait on SHA, it is SHA waiting
+    on the facility, and a caller that reads it as "pending" waits for ever.
+    """
+
+    # Preparation — local. SHA has not seen the request.
+    DRAFT = "DRAFT"
+    PENDING_SUBMISSION = "PENDING_SUBMISSION"
+    CANCELLED = "CANCELLED"
+    # Doctor approval loop — only when approval is requested through the Practice360 app.
+    DOCTOR_REQUEST_SENT = "DOCTOR_REQUEST_SENT"
+    PENDING_DOCTOR_APPROVAL = "PENDING_DOCTOR_APPROVAL"
+    DOCTOR_REQUEST_FAILED = "DOCTOR_REQUEST_FAILED"
+    #: Submitted and under review. **Not an approval** — DHA says so in as many words.
+    ACTIVE = "ACTIVE"
+    #: The payer's automatic checks want something: a document, a corrected code. The facility
+    #: updates and resubmits, which returns it to `ACTIVE`.
+    CLARIFICATION_AFTER_AUTOMATIC_CHECKS = "CLARIFICATION_AFTER_AUTOMATIC_CHECKS"
+    #: Approved. The only state in which a line may be billed against it.
+    FINALISED = "FINALISED"
+    REJECTED = "REJECTED"
+    #: Rare: a previously finalised pre-auth revoked on later audit.
+    REJECTED_AFTER_APPROVAL = "REJECTED_AFTER_APPROVAL"
+
+
 class PaymentMechanism(LenientStrEnum):
     CAPITATION = "CAPITATION"
     CASE_BASED = "CASE BASED"

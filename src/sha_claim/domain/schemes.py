@@ -32,6 +32,33 @@ def canonical_scheme(name: str | None) -> str:
     return _TITLES.get(cleaned.casefold(), cleaned)
 
 
+def scheme_base(name: str | None) -> str:
+    """The scheme without its variant suffix: `POMSF-047` → `POMSF`; everything else unchanged.
+
+    DHA, on the eligibility endpoint: *"POMSF has suffixed variants such as `POMSF-047`, so match
+    `POMSF` as a **prefix**, never as exact string equality."*
+
+    `canonical_scheme` cannot do this itself: `POMSF-047` is neither a known title nor a short
+    alphabetic code, so it falls through unchanged — and every POMSF test in this codebase was
+    `== "POMSF"`, which such a member fails. The consequences are not cosmetic. `belongs_to_scheme`
+    reads the member as a general scheme and then **refuses the `PMF-*` interventions that are the
+    only ones they can be billed for**, while admitting `SHA-*` ones that they cannot.
+
+    The suffix is dropped for comparisons only. Callers that display the scheme keep the raw name,
+    because we do not know what the variant encodes and discarding it in storage would throw away
+    something DHA chose to send.
+    """
+    canonical = canonical_scheme(name)
+    if not canonical:
+        return ""
+    return canonical.split("-", 1)[0].strip().upper() or canonical
+
+
+def is_pomsf_scheme(name: str | None) -> bool:
+    """Whether this scheme is the Public Officers fund, under any of DHA's names or variants for it."""
+    return scheme_base(name) == "POMSF"
+
+
 def scheme_family(code: str | None) -> str:
     """The family an intervention or sub-benefit code belongs to: `PMF-12-004` → `POMSF`, `SHA-12-004` → `SHA`.
 
@@ -52,4 +79,4 @@ def belongs_to_scheme(code: str | None, scheme: str | None) -> bool:
     family = scheme_family(code)
     if not family:
         return True
-    return family == "POMSF" if canonical_scheme(scheme) == "POMSF" else family == "SHA"
+    return family == "POMSF" if is_pomsf_scheme(scheme) else family == "SHA"

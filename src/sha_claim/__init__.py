@@ -139,7 +139,13 @@ from sha_claim.domain.preauth_vocabulary import (
 )
 from sha_claim.domain.prescription import Dispense, DispensedProduct, Dosage, MedicationOrder, Prescription
 from sha_claim.domain.registry import Dependant, OtherIdentification, PatientContact, PatientRecord
-from sha_claim.domain.schemes import belongs_to_scheme, canonical_scheme, scheme_family
+from sha_claim.domain.schemes import (
+    belongs_to_scheme,
+    canonical_scheme,
+    is_pomsf_scheme,
+    scheme_base,
+    scheme_family,
+)
 from sha_claim.domain.shr import (
     ShrBundleReceipt,
     ShrConsent,
@@ -186,7 +192,7 @@ from sha_claim.settings import Environment, SHASettings, Timeouts
 #: message insisting the right version was the wrong one. Deriving it from package metadata instead looked
 #: tempting and is worse: an editable checkout reports whatever it was last installed as (`0.1.0.dev0`
 #: here), so the guard would then reject every development environment.
-__version__ = "0.1.52"
+__version__ = "0.1.53"
 
 __all__ = [
     "ANY_FINGER",
@@ -354,9 +360,11 @@ __all__ = [
     "activate_facility",
     "belongs_to_scheme",
     "canonical_scheme",
+    "is_pomsf_scheme",
     "clear_facility",
     "current_facility",
     "facility_scope",
     "policy_year_for",
+    "scheme_base",
     "scheme_family",
 ]

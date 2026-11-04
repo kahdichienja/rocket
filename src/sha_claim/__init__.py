@@ -192,7 +192,7 @@ from sha_claim.settings import Environment, SHASettings, Timeouts
 #: message insisting the right version was the wrong one. Deriving it from package metadata instead looked
 #: tempting and is worse: an editable checkout reports whatever it was last installed as (`0.1.0.dev0`
 #: here), so the guard would then reject every development environment.
-__version__ = "0.1.53"
+__version__ = "0.1.54"
 
 __all__ = [
     "ANY_FINGER",
@@ -360,10 +360,10 @@ __all__ = [
     "activate_facility",
     "belongs_to_scheme",
     "canonical_scheme",
-    "is_pomsf_scheme",
     "clear_facility",
     "current_facility",
     "facility_scope",
+    "is_pomsf_scheme",
     "policy_year_for",
     "scheme_base",
     "scheme_family",

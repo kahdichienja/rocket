@@ -247,3 +247,29 @@ def test_the_rest_of_the_answer_survives_for_reading() -> None:
 
     assert not result.acknowledged
     assert result.extra == {"detail": "nothing to resubmit"}
+
+
+def test_a_resubmitted_discharge_carries_no_consent() -> None:
+    """Dev HIE, 2026-11-15: every inpatient resubmission was refused before it left the building.
+
+    `discharge needs either otp or discharge_auth_guid, not both and not neither` — about a field
+    nobody could fill, weeks after the visit. DHA does not ask for consent a second time.
+    """
+    from datetime import UTC, datetime
+
+    from sha_claim.domain.claim import Discharge
+    from sha_claim.domain.consent import Otp
+    from sha_claim.domain.enums import DischargeReason
+    from sha_claim.domain.identifiers import InvoiceNumber
+
+    def build(**kw: object) -> Discharge:
+        return Discharge(datetime.now(UTC), DischargeReason.RECOVERED, InvoiceNumber.of("HMP/1"), **kw)  # type: ignore[arg-type]
+
+    assert build(resubmission=True).otp is None
+
+    with pytest.raises(ValueError, match="not both and not neither"):
+        build()
+
+    # Both still contradicts itself, however the claim got here.
+    with pytest.raises(ValueError, match="not both"):
+        build(otp=Otp("123456"), discharge_auth_guid="g", resubmission=True)

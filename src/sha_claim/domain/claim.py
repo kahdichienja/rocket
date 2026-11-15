@@ -457,13 +457,25 @@ class Discharge:
     otp: Otp | None = None
     #: The eKYC authorization's guid, for a member SHA will only discharge biometrically.
     discharge_auth_guid: str = ""
+    #: This claim has already been discharged once and is being sent again after `resubmit_lines`.
+    #:
+    #: DHA does not ask for consent a second time — *"the first-time-only fields (invoice number,
+    #: discharge reason, and consent) are not required again"* — and there is none to give: a claim
+    #: comes back from SHA days or weeks after the visit, long after any OTP has expired. Requiring it
+    #: anyway refused every inpatient resubmission before it left the building, with a message about a
+    #: field nobody could fill (dev HIE, 2026-11-15).
+    resubmission: bool = False
 
     def __post_init__(self) -> None:
         if self.discharged_at.tzinfo is None:
             raise ValueError("discharged_at must be timezone-aware")
-        # Exactly one proof. Neither is a request DHA will take; both is a request that contradicts
-        # itself, and letting one silently win would decide a consent question by field order.
-        if bool(self.otp) == bool(self.discharge_auth_guid.strip()):
+        # Both is a request that contradicts itself, and letting one silently win would decide a
+        # consent question by field order. That holds however the claim got here.
+        if self.otp and self.discharge_auth_guid.strip():
+            raise ValueError("discharge takes either otp or discharge_auth_guid, not both")
+        # Neither is a request DHA will take — on a first discharge. On a resubmission it is the only
+        # request there is.
+        if not self.resubmission and not (self.otp or self.discharge_auth_guid.strip()):
             raise ValueError("discharge needs either otp or discharge_auth_guid, not both and not neither")
 
 

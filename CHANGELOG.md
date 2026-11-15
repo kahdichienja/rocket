@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.57] — 2026-11-15
+
+### Fixed
+- **Every inpatient resubmission was refused before it left the building.** `Discharge` requires
+  exactly one consent proof, and a claim sent again after `resubmit_lines` carries neither: DHA does
+  not ask a second time — *"the first-time-only fields (invoice number, discharge reason, and consent)
+  are not required again"* — and a claim comes back from SHA days or weeks after the visit, long after
+  any OTP has expired. The desk saw `discharge needs either otp or discharge_auth_guid, not both and
+  not neither`, about a field nobody could fill. `Discharge.resubmission` / `discharge(…,
+  resubmission=True)` is the one case that may carry neither. Sending *both* still contradicts itself
+  and is still refused, however the claim got here.
+
 ## [0.1.56] — 2026-11-15
 
 ### Added

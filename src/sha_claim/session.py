@@ -343,6 +343,7 @@ class ClaimSession:
         otp: Otp | str | None = None,
         discharge_auth_guid: str = "",
         discharged_at: datetime | None = None,
+        resubmission: bool = False,
     ) -> VirtualClaim:
         """`POST /claims/discharge` — **the inpatient submit.** Final: nothing can be changed after it.
 
@@ -363,6 +364,10 @@ class ClaimSession:
         Consent is `otp` or `discharge_auth_guid`, never both. SHA restricts some members to biometric discharge at
         a given facility and refuses their OTP outright; for those, authorize with eKYC as a visit does
         and pass the authorization's guid here instead.
+
+        `resubmission=True` is the one case that carries neither: a claim sent again after
+        `resubmit_lines`. DHA does not ask for consent a second time, and weeks after the visit there
+        is none to give.
         """
         try:
             command = Discharge(
@@ -371,6 +376,7 @@ class ClaimSession:
                 InvoiceNumber.of(invoice_number),
                 (otp if isinstance(otp, Otp) else Otp(otp)) if otp is not None else None,
                 discharge_auth_guid,
+                resubmission,
             )
         except ValueError as exc:
             raise RequestValidationError([Violation("discharge", str(exc))]) from exc

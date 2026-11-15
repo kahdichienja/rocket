@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.56] — 2026-11-15
+
+### Added
+- **`LineResubmission.extra` and `.acknowledged`.** The dev HIE answered
+  `POST /claims/lines/resubmit` with **200 and all four modelled fields empty** — no line, no status,
+  no message, no timestamp. A caller then cannot tell a reopen that happened from one that did not:
+  the call did not raise, so the screen reported success, and the claim had not moved. `extra` carries
+  whatever the server sent that those four fields do not model, so the answer can be read instead of
+  guessed at; `acknowledged` is false when the server said nothing at all, which proves nothing about
+  the outcome and says so. The payer preview settles it — a reopened claim moves to
+  `DRAFT_PROVIDER_RESUBMITTED`.
+
 ## [0.1.55] — 2026-11-15
 
 Documentation only; no behaviour changes. (0.1.53 and 0.1.54 are not recorded here — see their commit

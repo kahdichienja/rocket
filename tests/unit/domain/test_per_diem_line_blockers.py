@@ -220,3 +220,30 @@ def test_submit_leaves_every_other_service_type_to_the_server() -> None:
         with pytest.raises(AttributeError):
             # Falls through the guard and reaches the gateway, which this bare session does not have.
             asyncio.run(session.submit("INV-1"))
+
+
+# ── reopening a claim, and the answer that said nothing ──
+
+
+def test_an_empty_resubmission_answer_is_not_an_acknowledgement() -> None:
+    """Dev HIE, 2026-11-15: `POST /claims/lines/resubmit` answered 200 with all four fields empty.
+
+    A caller cannot tell a reopen that happened from one that did not, and the screen reported success
+    either way — the claim stayed where it was and the desk was told it had moved.
+    """
+    from sha_claim.domain.claim import LineResubmission
+
+    assert not LineResubmission(line=None, status="", message="").acknowledged
+    assert LineResubmission(line=None, status="DRAFT_RESUBMIT", message="").acknowledged
+    assert LineResubmission(line=None, status="", message="Claim reopened").acknowledged
+
+
+def test_the_rest_of_the_answer_survives_for_reading() -> None:
+    """`extra` is the whole point: four modelled fields cannot diagnose a payload that fills none."""
+    from sha_claim.adapters.wire.mappers import to_line_resubmission
+    from sha_claim.adapters.wire.schemas.claim import LineResubmissionWire
+
+    result = to_line_resubmission(LineResubmissionWire.model_validate({"detail": "nothing to resubmit"}))
+
+    assert not result.acknowledged
+    assert result.extra == {"detail": "nothing to resubmit"}

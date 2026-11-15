@@ -462,6 +462,9 @@ def to_line_resubmission(w: LineResubmissionWire) -> LineResubmission:
         status=w.status,
         message=w.message,
         resubmitted_at=parse_datetime(w.resubmitted_at),
+        # The server has answered this one with all four fields empty. Without the rest of the payload
+        # there is nothing to tell a reopen that happened from one that did not.
+        extra=w.unmodelled(),
     )
 
 

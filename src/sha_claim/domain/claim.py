@@ -522,10 +522,29 @@ class NextOfKinContact:
 
 @dataclass(frozen=True, slots=True)
 class LineResubmission:
+    """What the server said when a claim was reopened for resubmission.
+
+    All four fields can come back empty. Observed on the dev HIE, 2026-11-15:
+    `POST /claims/lines/resubmit` answered **200 with none of them set**, which leaves a caller unable
+    to tell a reopen that happened from one that did not — the call looks like it worked and the claim
+    does not move. `extra` is what makes that diagnosable: it carries whatever the server sent that
+    these fields do not model, so the answer can be read rather than guessed at.
+    """
+
     line: LineGuid | None
     status: str
     message: str
     resubmitted_at: datetime | None = None
+    extra: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def acknowledged(self) -> bool:
+        """Whether the server said anything at all about what it did.
+
+        False does not prove the reopen failed — it proves nothing is known about it. Read the payer
+        preview to find out: a reopened claim moves to `DRAFT_PROVIDER_RESUBMITTED`.
+        """
+        return bool(self.status.strip() or self.message.strip() or self.line or self.resubmitted_at)
 
 
 def _is_retired(workflow_state: str) -> bool:

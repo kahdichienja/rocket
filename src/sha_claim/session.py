@@ -188,12 +188,15 @@ class ClaimSession:
         `service_name`/`service_identifier` label the line and tie it to your own charge record; the
         amount must be within the tariff or the member's PMF balance.
 
-        **A per-diem intervention does not need a manual line**, because DHA builds one from the accrued
-        days and the facility's Hospital Level Tariff — but it still accepts the stay's charges, so this
-        does not refuse them. What it does refuse is a `unit_price` above that tariff: DHA then "rolls
-        back the entire request" and the diagnoses and attachments go with it, in a 400 that names none of
-        it. See `VirtualClaim.line_blockers`. A session with no snapshot yet (resumed from a bare token,
-        before `preview()`) has nothing to check against and is left to the server.
+        **A per-diem intervention takes one line**, which DHA builds from the accrued days and the
+        facility's Hospital Level Tariff. Send it once — for the diagnoses and attachments it carries —
+        and settle the rest of the stay from `per_diem_allowance`; a second line comes back as
+        `intervention_code: Only one line per diem is allowed`. That refusal is clear and costs one call,
+        so it is left to the server rather than pre-empted. What is pre-empted is a `unit_price` above the
+        tariff: DHA then "rolls back the entire request" and the diagnoses and attachments go with it, in
+        a 400 that names none of it. See `VirtualClaim.line_blockers`. A session with no snapshot yet
+        (resumed from a bare token, before `preview()`) has nothing to check against and is left to the
+        server.
         """
         code = InterventionCode.of(intervention)
         blockers = self.claim.line_blockers(code, unit_price) if self.claim is not None else ()

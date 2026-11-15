@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.55] — 2026-11-15
+
+Documentation only; no behaviour changes. (0.1.53 and 0.1.54 are not recorded here — see their commit
+messages.)
+
+### Changed
+- **A per-diem intervention takes one claim line, and this said the opposite.** `line_blockers` and
+  `ClaimSession.add_line` both explained, at length, that DHA writing the per-diem line itself makes a
+  facility line *unnecessary rather than forbidden*. Production disproved it on 2026-11-15:
+  `failed to add claim line item: intervention_code: Only one line per diem is allowed`, once per
+  charge, after the first was accepted. Send one line — it is what carries the diagnoses and
+  attachments — and settle the rest of the stay from `per_diem_allowance`.
+
+  The behaviour is unchanged and deliberately so: `line_blockers` pre-empts only refusals a caller
+  cannot read back from the error, and this error names the rule plainly. Blocking it locally is also
+  what once left a real inpatient bill unable to send anything at all, every charge having defaulted to
+  the visit's one active intervention. The reasoning for *not* blocking it is now recorded as that,
+  rather than as a claim about DHA that was not true.
+
 ## [0.1.52] — 2026-11-01
 
 Everything DHA's *Understanding Preauth Statuses* guide and its elective scenarios (3 and 4) say about

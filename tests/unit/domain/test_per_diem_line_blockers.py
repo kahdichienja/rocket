@@ -120,11 +120,13 @@ def test_price_above_the_keph_tariff_is_blocked() -> None:
     assert blockers[0].intervention == ICU
 
 
-def test_further_charges_are_allowed_once_dha_holds_the_accrued_line() -> None:
-    """DHA writing the per-diem line makes ours unnecessary, not forbidden.
+def test_a_second_per_diem_line_is_left_for_the_server_to_refuse() -> None:
+    """DHA does refuse it — `intervention_code: Only one line per diem is allowed` — but says so plainly.
 
-    Read the other way, a real inpatient bill could send nothing at all: every charge defaults to the
-    visit's one active intervention, so the whole stay was blocked as a duplicate and fell to the patient.
+    `line_blockers` pre-empts only what the caller cannot read back from the error, and this error names
+    the rule. Blocking it locally once left a real inpatient bill unable to send anything at all: every
+    charge defaults to the visit's one active intervention, so the whole stay was refused as a duplicate
+    and fell to the patient. The caller sends one line and settles the rest from `per_diem_allowance`.
     """
     c = claim(interventions=(bed(tariff="28000"),), lines=(line(ICU, "28000"),))
     for amount in ("20000", "6000", "3000", "1500", "1000"):

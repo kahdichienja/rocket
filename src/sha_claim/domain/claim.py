@@ -244,11 +244,15 @@ class VirtualClaim:
         DHA "roll back the entire request", so the combined call's diagnoses and attachments are lost
         with it and the message says none of that.
 
-        DHA also writes the per-diem line itself, from the days it has accrued — but that means a line
-        from the facility is *unnecessary*, not forbidden. Treating it as forbidden left a real inpatient
-        bill unable to send anything at all, because every charge defaults to the visit's one active
-        intervention. What the daily rate does not stretch to is a settlement question for the caller,
-        not a refusal to pre-empt here.
+        DHA also writes the per-diem line itself, from the days it has accrued, and takes **one** line
+        per per-diem intervention: a second is refused with
+        `intervention_code: Only one line per diem is allowed` (production, 2026-11-15). This does not
+        pre-empt that, because the refusal says exactly what is wrong and costs one call, which is the
+        bar everything here is held to — and because treating it as a local blocker once left a real
+        inpatient bill unable to send anything at all, every charge having defaulted to the visit's one
+        active intervention. A caller billing a per-diem stay should send one line and settle the rest
+        from `per_diem_allowance`; what the daily rate does not stretch to is a settlement question, not
+        a refusal to pre-empt here.
 
         Pure, and conservative in the same way as `submission_blockers`: an empty tuple means no known
         blocker, not a guarantee. Where SHA has published no rate for the facility's KEPH level — every

@@ -78,12 +78,24 @@ Abort at any point before 7:  POST /claims/close {consent_token, cancel_reason_t
 
 ## 3. Inpatient claim
 
-Same as §2 with `service_type=INPATIENT`, plus a discharge gate before submit:
+Same as §2 with `service_type=INPATIENT`, but dispatched through `discharge()`:
 
 ```
-POST /claims/otp/discharge {consent_token, patient_id}           → OTP sent to beneficiary / next of kin
-POST /claims/discharge {consent_token, discharge_date, discharge_reason∈enum, invoice_number, otp}
-POST /claims/submit ...
+1. Follow §2 steps 1–5 to check eligibility, authorise, open visit, and add diagnoses, lines, attachments.
+2. Inpatient submit (DISCHARGE IS THE SUBMIT):
+   a) OTP discharge:
+      POST /claims/otp/discharge {consent_token, patient_id}           → OTP sent to beneficiary / next of kin
+      POST /claims/discharge {consent_token, discharge_date, discharge_reason∈enum, invoice_number, otp}
+   b) Biometric discharge:
+      Beneficiary verifies on biometric device → guid issued
+      POST /claims/discharge {consent_token, discharge_date, discharge_reason∈enum, invoice_number, discharge_auth_guid}
+   c) Resubmission (after line edits):
+      POST /claims/discharge {consent_token, discharge_date, discharge_reason∈enum, invoice_number, resubmission=True}
+      (Neither OTP nor biometric GUID required; DHA does not ask for consent a second time)
+
+   *IMPORTANT*: Do NOT call POST /claims/submit after /claims/discharge.
+   DHA's server enforces: "claim of service type INPATIENT cannot be submitted, use appropriate route for the claim".
+   Discharge is the final submit for INPATIENT claims.
 ```
 If the beneficiary cannot consent: `POST /patients/next-of-kin/contacts {consent_token, next_of_kin_*}` first.
 
@@ -119,6 +131,51 @@ Modelled as `PaymentMechanism.PER_DIEM`, `ClaimIntervention.is_per_diem` and `.p
 back to `kephLevelTarrif × accruedPerDiemDays` when SHA publishes no accrual, and returns `None` rather than
 zero when it knows neither — a zero reads as "SHA pays nothing" and would push a covered stay onto the patient.
 
+**Single Line Enforcement (Production rule, 2026-11-15):** DHA enforces:
+`failed to add claim line item: intervention_code: Only one line per diem is allowed`.
+Do NOT bill per-diem stays by posting daily lines. Post exactly one claim line carrying the diagnoses
+and clinical attachments; the financial value of the stay is settled from `per_diem_allowance`.
+
+### 3.2 Line Resubmission Workflow
+
+When a payer queries or rejects specific claim lines:
+1. `edit_line(line_guid, ...)`: `PATCH /claims/lines/edit` mutates quantity, unit price, or scheme code.
+2. `resubmit_lines()`: `POST /claims/lines/resubmit` tells DHA the lines are corrected.
+   - Returns `LineResubmission` with `.extra` (carrying unmodelled provider feedback) and `.acknowledged` (False when server returns 200 with empty fields).
+   - Claim status in payer preview moves to `DRAFT_PROVIDER_RESUBMITTED`.
+3. Inpatient claims: re-call `discharge(..., resubmission=True)`. Neither OTP nor biometric auth is required.
+   Outpatient claims: re-call `submit()`.
+
+### 3.3 Biometric Failure & OTP Fallback (`BIOMETRICS_NOT_FOUND_OTP_ALLOWED`)
+
+When a beneficiary's fingerprints cannot be matched on eCitizen:
+1. `POST /claims/authorizations` returns `status: REJECTED` with `authorization_reason: "BIOMETRICS_NOT_FOUND_OTP_ALLOWED"`.
+2. `Authorization.is_rejected` is True — stop polling immediately (never retry biometrics for this patient).
+3. `Authorization.otp_allowed_after_biometrics_not_found` is True.
+4. DHA permits OTP fallback for ~24-48 hours (`Authorization.otp_allowed_until`), even at biometrics-enforced facilities.
+5. Fall back immediately to `POST /claims/otp` and open visit with the OTP.
+
+### 3.4 Fingerprint Consent for Minors (`sha.biometrics`)
+
+Minors have no national ID in the Client Registry, so standard adult eKYC cannot verify a child.
+1. `sha.biometrics.enrollment_status(child_cr_id)`: Check which fingers are stored and usable (`verified`).
+2. If un-enrolled: `sha.biometrics.enrol(child_cr_id, position=1..10, station=CaptureStation(...))`
+   (stored, but not yet verified).
+3. Verify finger: `sha.biometrics.verify(child_cr_id, position, station=...)`.
+4. Match child for visit: `sha.biometrics.match(child_cr_id, station=CaptureStation(...), position=0)`
+   (returns `202 Accepted` with `match_id`).
+5. Verdict is delivered asynchronously to the facility's registered callback endpoint.
+6. Optional reconciliation read: `sha.biometrics.match_status(match_id)` &rarr; `result.proof()` (`MatchId`).
+7. `sha.claims.open_visit(child_cr_id, service_type, interventions, proof=result.proof())`.
+
+### 3.5 OTP Whitelisting (`sha.consent`)
+
+When biometrics fail for an adult and no automated OTP fallback is granted:
+1. `POST /patients/otp-whitelists`: multipart form with justification and required attachments.
+2. `biometric_attempts` is mandatory.
+3. Reviewed manually by SHA.
+4. Query verdict via `GET /patients/otp-whitelists/callback`.
+
 ## 4. Pre-authorization (when `needsPreauth` is true / the benefit requires it)
 
 ```
@@ -141,6 +198,33 @@ The SDK's working assumption (`requests.create_preauth`): JSON strings in form f
 `{item_code, item_name, quantity, unit_price}`, `diagnoses` as `{icd_code}`, `doctors` as the practitioner fields used by
 `/claims/doctor-consent`, `attachments` as `{field, document_type, title}` where `field` names a multipart file part
 (the convention `/claims/emt` documents). Unverified until a live preauth call succeeds.
+
+### 4.1 The Eleven Preauth Statuses (`PreauthStatus`)
+
+DHA's *Understanding Preauth Statuses* guide groups statuses by **whose move it is**:
+
+| Group | Statuses | Meaning |
+|---|---|---|
+| **Facility / Doctor Move** | `DRAFT`, `PENDING_DOCTOR_APPROVAL`, `CLARIFICATION_AFTER_AUTOMATIC_CHECKS`, `MORE_INFO_REQUESTED` | Facility action needed. E.g. `CLARIFICATION_AFTER_AUTOMATIC_CHECKS` is SHA waiting on facility clarification, NOT a wait on SHA! |
+| **Payer Move** | `SUBMITTED`, `ASSIGNED_FOR_REVIEW`, `UNDER_INTERNAL_REVIEW` | Under payer evaluation. `has_reached_payer` is True. |
+| **Terminal / Final** | `APPROVED`, `REJECTED`, `CANCELLED`, `EXPIRED` | Final decision reached. `is_approved` is True only for `APPROVED`. |
+
+Helper properties on `Preauthorization`:
+- `is_approved`: True only when officially approved.
+- `needs_clarification`: True when SHA returned queries/clarifications to the facility.
+- `doctor_request_failed`: True if doctor approval step failed.
+- `has_reached_payer`: True if the pre-auth has passed facility doctor checks and is now with SHA.
+- `preauth_notes`: Consolidated notes and instructions from SHA across all response keys.
+
+### 4.2 Elective vs. In-Visit Preauthorisation Scenarios
+
+1. **In-Visit Pre-auth (Scenario 2 & 5)**: Patient is already at the facility (`open_visit` done). Call `session.request_preauth(...)`.
+2. **Elective Outpatient / Inpatient Pre-auth (Scenario 3 & 4)**:
+   - Identify requirement via `InterventionCoverage.needs_manual_preauth_approval` and `.is_elective_preauth`.
+   - Before patient arrives: call `sha.consent.authorize(...)` to create an authorization.
+   - Use `sha.claims.before_visit(auth).request_preauth(...)` to file the pre-auth.
+   - Doctor approves &rarr; Payer approves (`APPROVED`).
+   - On the day of admission/visit: call `sha.claims.open_visit(patient, service_type, [code], auth)` to link the approved pre-auth to the newly opened visit.
 
 ## 5. Emergency
 

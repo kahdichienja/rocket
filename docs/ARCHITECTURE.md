@@ -5,9 +5,10 @@
 > Clean mandate used across NaCare (see `Nacare/payments/`). This is an **SDK**: no web framework,
 > no database, no workers — a library that drives the AfyaConnect HIE eClaims API correctly.
 
-**Revision 2 (2026-09-20)** — rewritten after reading the official docs. Two assumptions from
-revision 1 were wrong and are corrected here: the API is **not FHIR** (custom REST, JSON +
-multipart), and the **claim is owned by the server**, not built locally.
+**Revision 3 (2026-11-27, v0.1.58)** — Production-proven release architecture.
+Reflects the dual-package structure (`sha_claim` + `smart_access`), biometrics capture station workflows,
+fingerprint consent for minors, Shared Health Record (SHR) clinical bundles, Webhook callback endpoints,
+11 Pre-authorisation states, single per-diem claim line enforcement, biometric discharge, and line resubmission workflows.
 
 ---
 
@@ -64,71 +65,75 @@ Rules (enforced by `import-linter`):
 
 ---
 
-## 4. Package layout
+## 4. Package layout (Dual-package architecture)
+
+The wheel bundles two top-level, strictly decoupled packages: `sha_claim` (Kenya DHA AfyaConnect) and `smart_access` (Smart Applications International biometric switch for private insurers). Both adhere to the same Clean Architecture standards.
 
 ```
-src/sha_claim/
-├── __init__.py                      # public API (§7)
-├── py.typed
-├── errors.py                        # exception hierarchy (§9)
-├── settings.py                      # SHASettings from env; fail fast
-├── client.py                        # AsyncSHAClient facade + composition root
+src/
+├── sha_claim/
+│   ├── __init__.py                      # public API (§7)
+│   ├── py.typed
+│   ├── errors.py                        # exception hierarchy (§9)
+│   ├── settings.py                      # SHASettings from env; fail fast
+│   ├── client.py                        # AsyncSHAClient facade + composition root
+│   ├── facility.py                      # Multi-facility context / scoping
+│   ├── session.py                       # ClaimSession coordinator
+│   │
+│   ├── domain/                          # ── stdlib only ──
+│   │   ├── identifiers.py               # ConsentToken, PatientId (CR number), FacilityCode, PractitionerRef, FileId
+│   │   ├── codes.py                     # Icd11Code, InterventionCode, SchemeCode, ProtocolCode, DocumentType
+│   │   ├── money.py                     # Money (Decimal, KES), arithmetic, quantisation
+│   │   ├── enums.py                     # ServiceType, CancelReason, DischargeReason, PreauthStatus, etc.
+│   │   ├── eligibility.py               # Eligibility, Scheme, BenefitPackage, InterventionCoverage, UtilizationBalance
+│   │   ├── consent.py                   # Authorization, ConsentProof, Otp, OtpWhitelistRequest
+│   │   ├── claim.py                     # VirtualClaim, ClaimLine, ClaimDiagnosis, LineResubmission, PayerClaimRecord
+│   │   ├── preauth.py                   # Preauthorization, PreauthItem, PreauthDoctor, PreauthDetails hierarchy
+│   │   ├── biometrics.py                # CaptureStation, CaptureJob, MatchAttempt, MatchResult, EnrollmentStatus
+│   │   ├── shr.py                       # ShrConsent, ShrVerification, ShrBundleReceipt, ShrSecurityLabel
+│   │   ├── callbacks.py                 # CallbackEndpoint, CallbackOperation, NewCallbackEndpoint
+│   │   ├── facility.py                  # FacilityRecord, FacilityIdentifierType
+│   │   ├── practitioner.py              # HealthWorker, PractitionerRef
+│   │   ├── registry.py                  # PatientRecord, PatientContact
+│   │   ├── pomsf.py                     # PomsfBalance, parse_pomsf_balances, policy_year_for
+│   │   ├── emergency.py                 # EmergencyCase, EmergencyProtocol
+│   │   ├── files.py                     # StoredFile, DownloadLink
+│   │   ├── attachments.py               # Attachment (bytes|path, filename, DocumentType)
+│   │   └── policies.py                  # RequestValidationPolicy
+│   │
+│   ├── ports/                           # Gateway protocols (Clean Architecture boundaries)
+│   │   ├── claim_gateways.py            # Consolidated claim operations port
+│   │   ├── consent_gateway.py           # Authorization & OTP requests port
+│   │   ├── eligibility_gateway.py       # Eligibility, benefits & balances port
+│   │   ├── biometrics_gateway.py        # Minor fingerprint station & verification port
+│   │   ├── shr_gateway.py               # Shared health record bundles & queries port
+│   │   ├── callback_gateway.py          # Webhook subscriptions & events port
+│   │   ├── registry_gateway.py          # Master facility & health worker registry port
+│   │   ├── file_gateway.py              # File upload & download links port
+│   │   ├── token_provider.py            # OAuth2 token provider
+│   │   └── clock.py                     # Time provider
+│   │
+│   ├── adapters/                        # Gateway implementations, schemas & wire mappers
+│   ├── infrastructure/                  # HTTP transport, OAuth2 client credentials, retry, logging
+│   └── use_cases/                       # verify_eligibility, capture_consent, open_visit, build_claim, etc.
 │
-├── domain/                          # ── stdlib only ──
-│   ├── identifiers.py               # ConsentToken, PatientId (CR number), FacilityCode, PractitionerRef, ClaimGuid, LineGuid, FileId
-│   ├── codes.py                     # Icd11Code, InterventionCode, SchemeCode, ProtocolCode, DocumentType(StrEnum), RegulationBody(StrEnum)
-│   ├── money.py                     # Money (Decimal, KES), arithmetic, quantisation
-│   ├── enums.py                     # ServiceType, CancelReason, DischargeReason, IdentificationType, BroughtBy, ModeOfArrival, NextOfKinIdType, DoctorConsentRequestType
-│   ├── eligibility.py               # Eligibility, Scheme, BenefitPackage, InterventionCoverage, UtilizationBalance
-│   ├── consent.py                   # Authorization (from /claims/authorize), ConsentStrategy = Otp | BiometricGuid
-│   ├── claim.py                     # VirtualClaim (server snapshot, rich read model), ClaimLine, ClaimDiagnosis, Invoice, WorkflowState(+Unknown)
-│   ├── preauth.py                   # Preauthorization snapshot, PreauthItem, PreauthDoctor, PreauthStatus(+Unknown)
-│   ├── attachments.py               # Attachment (bytes|path, filename, DocumentType)
-│   └── policies.py                  # RequestValidationPolicy: everything we can prove wrong before an HTTP call
-│
-├── ports/
-│   ├── eligibility_gateway.py       # check(), benefits(), interventions(), utilization(), sub_benefits()
-│   ├── consent_gateway.py           # authorize(), get_authorization(), reject()
-│   ├── virtual_claim_gateway.py     # open_visit(), add/remove intervention|diagnosis|line|attachment, preview(), submit(), close(), discharge(), send_discharge_otp(), payer_status(), add_next_of_kin()
-│   ├── preauth_gateway.py           # create(), get(), remove_diagnosis(), remove_doctor(), cancel(), request_doctor_consent()
-│   ├── file_gateway.py              # upload(), download_url()
-│   ├── token_provider.py            # access_token()
-│   └── clock.py                     # now()
-│
-├── use_cases/
-│   ├── eligibility/verify_eligibility.py
-│   ├── consent/capture_consent.py
-│   ├── claims/open_visit.py
-│   ├── claims/build_claim.py        # AddIntervention, AddDiagnosis, AddLine, AddAttachment (+ removals) — one class each, tiny
-│   ├── claims/preview_claim.py
-│   ├── claims/submit_claim.py       # the only non-idempotent money-moving call; guarded (§8)
-│   ├── claims/close_claim.py
-│   ├── claims/discharge_inpatient.py
-│   ├── claims/track_payer_claim.py
-│   └── preauth/request_preauthorization.py
-│
-├── adapters/wire/                   # ── knows JSON/multipart, never the network ──
-│   ├── schemas/                     # pydantic: token.py, eligibility.py, authorization.py, claim.py, preauth.py, common.py (ErrorEnvelope)
-│   ├── requests.py                  # domain → (method, path, json|data|files) request specs
-│   ├── mappers.py                   # pydantic response → domain snapshots; camelCase/snake_case normalisation
-│   ├── multipart.py                 # the one place that knows "diagnoses is a JSON string in a form field"
-│   ├── error_translator.py          # (status, ErrorEnvelope) → SDK exception
-│   └── http_gateways.py             # implements every port over a Transport
-│
-└── infrastructure/
-    ├── transport.py                 # Transport protocol + HttpxTransport (timeouts, bearer, correlation id, redaction)
-    ├── auth.py                      # OAuth2ClientCredentials: POST /tenants/token, expiry-skew cache, single-flight refresh
-    ├── retry.py                     # RetryPolicy — idempotency-aware
-    ├── logging.py                   # stdlib logging + contextvars correlation id + PII redaction filter
-    └── clock.py                     # SystemClock
+└── smart_access/                        # Smart Applications biometric private health claims
+    ├── __init__.py                      # Public exports
+    ├── client.py                        # AsyncSmartClient composition root
+    ├── session.py                       # SmartClaimSession coordinator
+    ├── settings.py                      # SmartSettings
+    ├── domain/                          # Models: Member, Session, ClaimInvoice, Copay, Rules, Clinical, Preauth
+    ├── ports/                           # Gateway protocols
+    ├── adapters/                        # Wire schemas and HTTP gateways
+    ├── infrastructure/                  # Transport, Auth, Retry
+    └── use_cases/                       # ValidateRules, SubmitSmartClaim, SubmitPreauth
 
 tests/
-├── unit/domain/  unit/use_cases/  contract/adapters/  contract/infrastructure/  live/
-└── fixtures/                        # recorded UAT payloads (sanitised) + docs/api/spec/*.json used to assert path/field drift
+├── unit/                                # Fast domain & use-case tests
+├── contract/                            # Wire schema & gateway serialization tests
+├── live/                                # UAT live verification (gated by RUN_LIVE=1)
+└── fixtures/                            # Recorded UAT payloads & specs
 ```
-
-Out of v1 (added later as new modules behind new ports, no domain edits): emergency & EMT claims,
-ePrescriptions/dispensing, POMSF balances, bed occupancy.
 
 ---
 
@@ -306,3 +311,7 @@ Mocks only at httpx/clock. Domain objects are never mocked. Coverage gate 90 %.
 | D6 | Status enums carry `Unknown(raw)` | Vocabularies are undocumented; production must not crash on new values |
 | D7 | Emergency / ePrescription / EMT out of v1 | NaCare's first need is outpatient + inpatient + preauth |
 | D8 | Async-first; sync via `unasync` if ever | One source of truth |
+| D9 | Dual-package wheel layout (`sha_claim` + `smart_access`) | Unifies Kenya public (SHA) and private (Smart Applications) eClaims under identical architectural discipline |
+| D10 | Inpatient submission via `discharge()` | DHA enforces `POST /claims/discharge` as the terminal submission route for INPATIENT; calling `/claims/submit` afterwards is rejected |
+| D11 | Single per-diem claim line constraint | DHA server enforces at most one claim line per diem across the claim; multi-day stays settle via accrual / allowance |
+| D12 | Minors biometrics via CaptureStation | Children without National ID in Client Registry use peripheral POS fingerprint scan and async callback matching |

@@ -207,21 +207,24 @@ see WORKFLOWS §9.7). Errors reach the desk as plain language via `infrastructur
 Two SDK defects found and fixed by this stage: `slots=True` dataclasses used zero-arg `super()` (breaks on
 Python < 3.14); `ConsentToken` serialised to its raw value in snapshots (now redacted).
 
-**Stage 2 (next):** build routes (diagnoses, lines, attachments, doctor), preview + `submission_blockers`,
-submit with discharge OTP/reason, close, payer status, `SUBMIT_UNKNOWN` resolution. Blocked on Q12 for live
-submit (an HWR-registered practitioner).
+**Stage 2 & Production Hardening (2026-11-20, SDK v0.1.57):**
+- Full claim lifecycle delivered: diagnoses, billing lines, line resubmission (`resubmit_lines()`), attachments, doctor registration checks, preview + `submission_blockers`.
+- **Inpatient discharge enforcement:** Inpatient claims submit exclusively via `POST /claims/discharge` (never `submit()`), with optional biometric authorization GUID (`discharge_auth_guid`) and consent exemption on line rework (`resubmission=True`).
+- **Single per-diem rule:** ICU/HDU/NICU critical care bed tariffs enforce at most one claim line per diem.
+- **Biometrics & Minors:** Station-based biometric fingerprint capture via `sha.biometrics` and `CaptureStation` integrated for minors and patients unable to provide national ID.
+- **Dual Gateway (`sha_claim` + `smart_access`):** Private insurer claims (Jubilee, APA, Britam, etc.) routed through `smart_access` using `AsyncSmartClient` and `SmartClaimSession` alongside public DHA AfyaConnect claims.
 
-## 7. Delivery order
+## 7. Delivery status
 
-| Step | Scope | Live-verifiable now? |
+| Step | Scope | Status |
 |---|---|---|
-| A | SDK: add `consent.send_otp()` (`POST /claims/otp`), optional facility header; run the **full claim lifecycle live on UAT** | ✅ (OTP returned on UAT) |
-| B | NaCare: `infrastructure/sha/client.py`, event sink → `hie_logs`, error mapping, `/api/v1/sha/eligibility/*` | ✅ |
-| C | NaCare: `ClaimJourney` model + migration, consent + open-visit routes | ✅ |
-| D | NaCare: build / preview(+blockers) / submit / close / payer-status | ✅ after A |
-| E | NaCare: preauth, prescriptions, emergency routes | preauth request encoding still Q3 |
-| F | Frontend: point screens at `/api/v1/sha/**`; old `/claims/dha/**` stays until product retires it | |
-| G | SDK: `registries` resource (`/patients`, `/patients/contacts`, `/professionals`, `/facilities/search`) to replace the old adapter's lookups | needs their param contracts (probe) |
+| A | SDK: `consent.send_otp()`, multi-facility headers, full lifecycle live on UAT | ✅ Completed |
+| B | NaCare: `infrastructure/sha/client.py`, event sink → `hie_logs`, error mapping, `/api/v1/sha/eligibility/*` | ✅ Completed |
+| C | NaCare: `ClaimJourney` model + migration, consent + open-visit routes | ✅ Completed |
+| D | NaCare: build / preview(+blockers) / submit / close / payer-status / line resubmission | ✅ Completed |
+| E | NaCare: preauth, SHR clinical bundles, callbacks, emergency routes | ✅ Completed |
+| F | NaCare: Smart Access integration for private health insurers | ✅ Completed (v0.1.57) |
+| G | Frontend: all hospital billing & check-in screens active on `/api/v1/sha/**` | ✅ Active in Production |
 
 ## 8. What the old code does that the new path must not lose
 

@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.58] — 2026-11-27
+
+### Changed
+- **Comprehensive documentation synchronization across both packages.** Brought `README.md`,
+  `docs/api/WORKFLOWS.md`, `docs/ARCHITECTURE.md`, and `docs/NACARE_INTEGRATION.md` up to date
+  with all production behavior and contracts.
+- **Documented `smart_access`:** Full architecture, workflows, resources (`smart.sessions`,
+  `smart.members`, `smart.rules`, `smart.clinical`, `smart.preauth`, `smart.claims`), and
+  `SmartClaimSession` guide for private medical insurer eClaims.
+- **Inpatient discharge contract:** Clarified that `POST /claims/discharge` is the final submission
+  for inpatient claims and that calling `submit()` afterwards is rejected by DHA.
+- **Single per-diem claim line constraint:** Clarified server-enforced constraint allowing at most one
+  claim line per diem across the entire claim.
+- **Minors biometrics & station workflow:** Documented `sha.biometrics` integration with `CaptureStation`
+  and asynchronous match callback handling.
+- **Pre-authorisation status hierarchy:** Documented the 11 `PreauthStatus` states, helper properties,
+  and polymorphic `PreauthDetails` payloads.
+
 ## [0.1.57] — 2026-11-15
 
 ### Fixed

@@ -1,17 +1,17 @@
 # sha-claim
 
 Python SDK for **Social Health Authority (SHA, Kenya)** claims through the Digital Health Agency's
-**AfyaConnect HIE eClaims API**. Async-first, typed, framework-free — `httpx` and `pydantic`, nothing else.
+**AfyaConnect HIE eClaims API**, and companion SDK for **Smart Applications Group** biometric smart-card
+claims (`smart_access`). Async-first, typed, framework-free — `httpx` and `pydantic`, nothing else.
 
 ```bash
 pip install sha-claim
 ```
 
-> **Status: `0.1.18`, pre-production.** All 49 published endpoints implemented. Eligibility, benefits,
-> consent, the claim lifecycle, discharge and dispensing are verified live against DHA UAT. Two things are
-> not ours to fix: `prescribe()` is blocked by an unpublished `patient_instruction` vocabulary (§9.8), and
-> the pre-auth nested arrays are unverified (§14). Both are tracked in
-> [docs/api/WORKFLOWS.md](docs/api/WORKFLOWS.md). See [PLAN.md](PLAN.md).
+> **Status: `0.1.58`, production-proven.** Implements all published endpoints across the DHA AfyaConnect
+> HIE eClaims API, Shared Health Record (SHR), Callbacks, Minors Biometrics, and Smart Access private
+> health claims. In production across outpatient clinics and tertiary hospitals in Kenya.
+> See [CHANGELOG.md](CHANGELOG.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 **This file is the whole guide** — every method, its parameters, the HTTP call it makes, the object it
 returns, end-to-end recipes, and the gotchas that cost us days. Written for a developer who has never
@@ -25,19 +25,29 @@ touched SHA, the DHA API or this SDK: read §1–§4 once, then come back to the
 4. [Errors](#4-errors)
 5. [The types you pass around](#5-the-types-you-pass-around)
 6. [`sha.eligibility` — who is covered, for what](#6-shaeligibility) · [`sha.registries`](#64-sharegistries--who-is-this-person)
-7. [`sha.consent` — patient consent (OTP)](#7-shaconsent)
-8. [`sha.claims` — opening and resuming a claim](#8-shaclaims)
+7. [`sha.consent` — patient consent (OTP, Biometrics, Fallbacks)](#7-shaconsent)
+   - [7.4 `sha.biometrics` — Minors fingerprint consent](#74-shabiometrics--fingerprint-consent-for-minors)
+8. [`sha.claims` — opening, resuming, and elective pre-authorisation](#8-shaclaims)
 9. [`ClaimSession` — everything you do to one claim](#9-claimsession)
-10. [`sha.emergency` — emergency cases](#10-shaemergency)
-11. [`sha.files` — standalone uploads](#11-shafiles)
-12. [End-to-end recipes](#12-end-to-end-recipes)
-13. [Testing code that uses the SDK](#13-testing-code-that-uses-the-sdk)
-14. [Gotchas](#14-gotchas)
-15. [Appendix — every result object, field by field](#15-appendix--result-objects)
+   - [9.1 Interventions & Per-Diem ICU/HDU/NICU](#91-interventions)
+   - [9.3 Billing lines & Resubmissions](#93-billing-lines)
+   - [9.5 Lifecycle & Biometric submit](#95-lifecycle)
+   - [9.6 Inpatient discharge (submit)](#96-inpatient-discharge-and-next-of-kin)
+   - [9.7 Pre-authorisation (11 statuses & elective workflows)](#97-pre-authorisation)
+10. [`sha.emergency` — emergency cases & EMT](#10-shaemergency)
+11. [`sha.shr` — Shared Health Record & Referrals](#11-shashr--shared-health-record)
+12. [`sha.callbacks` — webhook management](#12-shacallbacks--webhook-management)
+13. [`sha.facilities` & `sha.health_workers`](#13-shafacilities-and-shahealth_workers)
+14. [`sha.files` — standalone uploads](#14-shafiles)
+15. [`smart_access` — Smart Applications Group SDK](#15-smart_access--smart-applications-group-sdk)
+16. [End-to-end recipes](#16-end-to-end-recipes)
+17. [Testing code that uses the SDK](#17-testing-code-that-uses-the-sdk)
+18. [Gotchas (hard-won production rules)](#18-gotchas)
+19. [Appendix — every result object, field by field](#19-appendix--result-objects)
 
 Beyond this file: [ARCHITECTURE](docs/ARCHITECTURE.md) (how the SDK is built and why),
-[WORKFLOWS](docs/api/WORKFLOWS.md) (what UAT *actually* does, as opposed to what it documents),
-[api/](docs/api/README.md) (reference generated from the official portal),
+[WORKFLOWS](docs/api/WORKFLOWS.md) (how calls chain together in production),
+[api/](docs/api/README.md) (endpoint reference generated from official portal),
 [NACARE_INTEGRATION](docs/NACARE_INTEGRATION.md), [CERTIFICATION](docs/CERTIFICATION.md),
 [RELEASING](docs/RELEASING.md), [CHANGELOG](CHANGELOG.md).
 
@@ -128,17 +138,22 @@ asyncio.run(main())
 for many calls; don't create one per request. Tokens are fetched on first use, cached, and refreshed
 automatically (single-flight: 100 concurrent callers trigger one refresh).
 
-The client exposes seven **resources**:
+The client exposes twelve **resources**:
 
 | Attribute | What it's for | Section |
 |---|---|---|
 | `sha.auth` | Which facility am I? Is the credential working? | below |
-| `sha.eligibility` | Is this person covered? For which benefits/interventions? Balances. | §6 |
+| `sha.eligibility` | Is this person covered? For which benefits/interventions? Balances & POMSF. | §6 |
 | `sha.registries` | Turn an identity document into a CR number; can this member receive an OTP? | §6.4 |
-| `sha.consent` | Send the OTP; inspect/reject an authorization | §7 |
-| `sha.claims` | Open a claim (→ `ClaimSession`) or resume one from a saved token | §8 |
-| `sha.emergency` | Open an emergency case (→ `ClaimSession`); list treatment protocols | §10 |
-| `sha.files` | Upload a file / get a download URL | §11 |
+| `sha.consent` | Send the OTP; inspect/reject an authorization; OTP whitelists & biometric failure fallbacks | §7 |
+| `sha.biometrics` | Child / minor fingerprint enrollment, verification, and desktop matching station | §7.4 |
+| `sha.claims` | Open a claim (→ `ClaimSession`), resume from token, or pre-authorise before visit | §8 |
+| `sha.emergency` | Open an emergency case (→ `ClaimSession`); emergency protocols; EMT ambulance claims | §10 |
+| `sha.shr` | Shared Health Record (SHR): patient consent, open visits, clinical bundles, referral inbox/outbox | §11 |
+| `sha.callbacks` | Manage facility webhook endpoints and operation event listeners | §12 |
+| `sha.facilities` | Search the national Facility Registry by name or Master Facility List FR code | §13 |
+| `sha.health_workers` | Query the Health Worker Registry (HWR) for registered doctors and clinicians | §13 |
+| `sha.files` | Standalone binary uploads / pre-signed download links (`FileId`) | §14 |
 
 **`sha.auth`** is plumbing you rarely touch — the SDK authenticates on its own — but three calls are
 useful:
@@ -407,10 +422,15 @@ Remaining limits for one intervention. `GET /patients/benefits/utilization`. Fie
 `eligible`, `funds` (per-fund limits), `individual_remaining` *(property)*.
 *On UAT this endpoint returned an upstream 400 in Sept 2026; expect `BadRequestError`.*
 
-### `pomsf_balances(patient, policy_year, *, principal_member_number=None) → dict`
+### `pomsf_balances(patient, policy_year=None, *, principal_member_number=None) → PomsfBalance`
 
-Public Officers Medical Scheme Fund (civil servants). Returned **raw** as a dict — the payload is
-large and NaCare has no POMSF members yet.
+Public Officers Medical Scheme Fund (civil servants). Typed balance view returning **`PomsfBalance`**:
+`patient_cr`, `policy_year`, `principal_member_number`, `policies` (tuple of `PomsfPolicy`: `policy_number`,
+`member_number`, `status`), `family_members` (tuple of `PomsfFamilyMember`), and `benefits` (tuple of
+`PomsfBenefit`: `code`, `name`, `limit`, `utilized`, `available`, `is_exhausted`).
+
+Use `policy_year_for(target_date)` to compute the scheme financial year automatically (runs July 1 to June 30).
+For raw dictionary access to unmodelled server keys, call `sha.eligibility.pomsf_balances_raw(...)`.
 
 ### `bed_occupancy(facility) → BedOccupancy`
 
@@ -454,9 +474,10 @@ if not await sha.registries.can_consent_by_otp(record.patient_id):
 
 ## 7. `sha.consent`
 
-> **Which consent path?** Two exist and they don't mix:
-> - **OTP (usual):** `send_otp` → patient reads the code → `claims.open_visit(..., Otp(code))`. Do **not** call `authorize` first.
-> - **Biometrics (device):** `authorize` → the patient verifies on the biometric device → `open_visit(..., BiometricGuid(auth.guid))`.
+> **Which consent path?**
+> - **OTP (common):** `send_otp` → patient reads the code → `claims.open_visit(..., Otp(code))`. Do **not** call `authorize` first.
+> - **Adult Biometrics (eKYC):** `authorize` or `authorize_biometric` → patient verifies on reader → `open_visit(..., BiometricGuid(auth.guid))`.
+> - **Child Biometrics (Minors):** Children cannot use eKYC (no national ID). Use `sha.biometrics` (§7.4) → `open_visit(..., match.proof())`.
 >
 > A `PENDING` authorization left behind by the biometric path **blocks** the OTP path. Use `list` + `reject` to clear it.
 
@@ -468,7 +489,7 @@ phone; returns the server message. (On UAT the message contains the OTP itself �
 ### `list(patient) → tuple[Authorization, …]`
 
 `GET /claims/authorizations?beneficiary_code=…`. Every authorization the beneficiary has at your facility,
-newest first, with `status` ∈ `PENDING | AUTHORIZED | SUBMITTED_CLAIM | CLOSED`. Undocumented but live.
+newest first, with `status` ∈ `PENDING | AUTHORIZED | SUBMITTED_CLAIM | CLOSED | REJECTED`. Undocumented but live.
 
 ### `authorize(patient, service_type, interventions, otp=None) → Authorization`
 
@@ -487,19 +508,70 @@ Sends `POST /claims/authorize` with `{"patient_id", "service_type", "interventio
 Returns **`Authorization`**: `guid`, `token`, `auth_code`, `status` (`PENDING`), `label`
 (`UNAUTHORIZED` until verified), `is_open`, `benefit_type`, `beneficiary`, `beneficiary_name`,
 `provider_fid`, `interventions` (each with `needs_preauth`), `expiry`, `is_pending` *(prop)*,
-`needs_preauth` *(prop, any intervention)*, `as_biometric_proof()` → `BiometricGuid(guid)`.
+`is_rejected` *(prop)*, `needs_preauth` *(prop, any intervention)*, `as_biometric_proof()` → `BiometricGuid(guid)`.
 
-Raises `RequestValidationError` if `interventions` is empty; `BadRequestError` e.g.
-*"intervention Consultation(SHA-12-001) is not supported for service type OUTPATIENT"*.
+### `authorize_biometric(patient, service_type, interventions, *, context=None) → Authorization`
+
+Explicit helper for biometric authorization workflows, supporting optional `BiometricContext(work_station_id, device_id)`.
+
+### Biometric Failure & `BIOMETRICS_NOT_FOUND_OTP_ALLOWED`
+
+When eCitizen holds fingerprints for a patient that it cannot match, DHA rejects the authorization with
+reason code `BIOMETRICS_NOT_FOUND_OTP_ALLOWED`.
+
+- `auth.is_rejected`: Terminal verdict — **stop polling immediately**. Never retry biometrics for this patient on this visit.
+- `auth.otp_allowed_after_biometrics_not_found`: `True` when DHA grants an emergency OTP fallback window.
+- `auth.otp_allowed_until`: Formatted date/time until which OTP fallback is permitted (usually 24–48 hours), even at facilities with enforced biometrics!
+- **Remedy**: When `auth.otp_allowed_after_biometrics_not_found` is `True`, immediately switch to `sha.consent.send_otp()` and open the visit via `Otp`.
+
+### `request_otp_whitelist(patient, *, biometric_attempts, reason, attachments) → Mapping[str, Any]`
+
+`POST /patients/otp-whitelists`. When biometric matching repeatedly fails and no automatic fallback is granted, submit an OTP whitelist request to SHA for manual review. `biometric_attempts` is mandatory. Query verdict via `sha.consent.otp_whitelist(patient)`.
 
 ### `get(token, guid, patient=None) → Authorization | None`
 
 Re-read an authorization. `GET /claims/authorizations?token=…&guid=…[&beneficiary_code=…]`.
-`None` if the server has nothing.
+Safely matches by `guid` and `token` case-insensitively, preventing collisions when a patient has multiple authorizations.
 
 ### `reject(token) → None`
 
 Close a pending authorization you won't use. `POST /claims/authorizations/{token}/reject`.
+
+---
+
+### 7.4 `sha.biometrics` — Fingerprint consent for minors
+
+**This is the only consent route a child has.** Adult eKYC resolves the member's National ID from the Client Registry; a minor has no national ID, so adult eKYC cannot verify a child. `sha.biometrics` drives a physical reader attached to a workstation.
+
+Three of the five calls dispatch an action to the physical reader and return `202 Accepted` with a job/match id. **No verdict is in the response and none is polled for** — DHA delivers the verdict asynchronously to the facility's registered callback endpoint.
+
+```python
+from sha_claim import AsyncSHAClient, CaptureStation
+
+async with AsyncSHAClient.from_env() as sha:
+    station = CaptureStation(workstation_id="DESK-01", device_id="MORPHO-01")
+
+    # 1. Check enrollment status (read-only, synchronous)
+    status = await sha.biometrics.enrollment_status(child_cr)
+    if status.needs_enrollment:
+        # Enrol finger position 1 (right thumb, 1-10)
+        job = await sha.biometrics.enrol(child_cr, position=1, station=station)
+        # ...await callback confirming capture...
+        # Second capture to verify the print:
+        job = await sha.biometrics.verify(child_cr, position=1, station=station)
+
+    # 2. Match child for visit (position=0 means any enrolled finger)
+    attempt = await sha.biometrics.match(child_cr, station=station, position=0)
+    # ...facility callback endpoint receives match verdict...
+
+    # 3. Reconciliation read (call only once when callback arrives or deadline passes):
+    result = await sha.biometrics.match_status(attempt.match_id)
+    if result.is_matched:
+        proof = result.proof()  # returns MatchId
+        session = await sha.claims.open_visit(child_cr, service_type, codes, proof)
+```
+
+`CaptureStation` uses `workstation_id` (DHA eKYC uses `work_station_id`). The SDK separates these so neither sends mismatched fields.
 
 ---
 
@@ -610,6 +682,8 @@ if bed:
         extras = claim.total_amount - allowance  # anything over the per diem is the patient's / an exclusion
 ```
 
+> ⚠ **Rule:** SHA enforces **at most one claim line per diem** across the entire claim (*"Only one line per diem is allowed"*). Any extra bed days must be captured via the intervention's accrual and `per_diem_allowance` or adjusted on that single line; adding a second line under the same per diem code fails submission.
+
 ### 9.2 Diagnoses
 
 | Method | Sends | Returns |
@@ -664,7 +738,9 @@ them from `preview()`, not from the add call.
 |---|---|---|
 | `remove_line(line_guid)` | `PATCH /claims/lines` `{consent_token, line_guid}` | `None` |
 | `edit_line(line_guid, *, quantity=None, unit_price=None, scheme_code=None)` | `PATCH /claims/lines/edit` `{line_id, …changed fields}` — for after payer review | `ClaimLine` |
-| `resubmit_lines()` | `POST /claims/lines/resubmit` `{consent_token}` — after `edit_line` | `LineResubmission` — `line`, `status`, `message`, `resubmitted_at` |
+| `resubmit_lines()` | `POST /claims/lines/resubmit` `{consent_token}` — after `edit_line` | `LineResubmission` — `line`, `status`, `message`, `resubmitted_at`, `extra`, `acknowledged` |
+
+When a claim line requires rework (following payer clarification or price adjustment), call `edit_line()` on the flagged lines, then `resubmit_lines()`. The returned `LineResubmission` object provides `.acknowledged` (`True` when accepted by DHA) and `.status` (typically `DRAFT_PROVIDER_RESUBMITTED`).
 
 ### 9.4 Attachments
 
@@ -703,20 +779,11 @@ else:
 `POST /claims/doctors`. Attaches the attending practitioner; the registration is checked against the
 Health Worker Registry. **Required before `submit`** (UAT: *"there is no doctor attached to the claim"*).
 
-#### `submit(invoice_number=None, *, discharge_reason=None, otp=None, reason_for_unknown_patient=None) → VirtualClaim`
-`POST /claims/submit` `{consent_token, invoice_number, discharge_reason, otp, [reason_for_unknown_patient]}`.
-**Final.** No changes after this.
+#### `submit(invoice_number=None, *, discharge_reason=None, otp=None, discharge_auth_guid="", reason_for_unknown_patient=None) → VirtualClaim`
+`POST /claims/submit` `{consent_token, invoice_number, discharge_reason, [otp], [discharge_auth_guid], [reason_for_unknown_patient]}`.
+**Final for OUTPATIENT / CAPITATION claims.** (For Inpatient claims, use `discharge()` — see §9.6.)
 
-What UAT actually requires (none of it documented): a `discharge_reason`, the OTP from
-`send_discharge_otp()` — yes, for outpatient/CAPITATION too — and a doctor on the claim. The server-assigned
-`invoice_number` is on the preview (`preview.invoice_number`). So the real sequence is:
-
-```python
-await session.add_doctor(PractitionerRef.registered("A1234", RegulationBody.KMPDC))
-preview = await session.preview()
-await session.send_discharge_otp(patient)  # OTP to the patient / next of kin
-claim = await session.submit(preview.invoice_number, discharge_reason=DischargeReason.RECOVERED, otp=code)
-```
+What UAT requires: a `discharge_reason`, a valid discharge consent (`otp` from `send_discharge_otp()` or `discharge_auth_guid` from biometric release), and an attending doctor attached to the claim. The server-assigned `invoice_number` is on the preview (`preview.invoice_number`).
 
 The SDK sends submit **exactly once**. If the network drops or the server times out *after* the
 request left, you get `SubmissionOutcomeUnknownError` — the SDK does not guess. Do this:
@@ -744,22 +811,29 @@ Each `PayerClaimRecord`: `guid`, `provider_claim_no`, `tracking_number`, `workfl
 
 ### 9.6 Inpatient: discharge and next of kin
 
-Every claim needs a discharge OTP and reason before submit. **Inpatient** claims additionally call `discharge`; **outpatient / CAPITATION** pass `discharge_reason` + `otp` straight to `submit` (UAT rejects `/claims/discharge` for them).
+Every inpatient claim is submitted via `discharge()`. **Do not call `submit()` after `discharge()`.**
 
 | Method | Sends | Returns |
 |---|---|---|
 | `add_next_of_kin(*, full_name, id_number, id_type, contact_value)` | `POST /patients/next-of-kin/contacts` — register who receives OTPs when the patient can't | `NextOfKinContact` — `guid`, `is_verified`, `is_confirmed`, `is_main_contact` |
 | `send_discharge_otp(patient)` | `POST /claims/otp/discharge` `{consent_token, patient_id}` | `str` message |
-| `discharge(*, reason, invoice_number, otp, discharged_at=None)` | `POST /claims/discharge` — **INPATIENT only** (UAT rejects it for other service types; outpatient/CAPITATION pass the discharge fields to `submit` instead). `discharged_at` defaults to now, must be tz-aware | `VirtualClaim` |
+| `discharge(*, reason, invoice_number, otp=None, discharge_auth_guid="", discharged_at=None, resubmission=False)` | `POST /claims/discharge` — **INPATIENT final submission**. Discharged at defaults to now, must be tz-aware | `VirtualClaim` |
 
-`id_type` is a `NextOfKinIdType`; `reason` a `DischargeReason`; `otp` may be `Otp` or `str`.
+> ⚠ **CRITICAL INPATIENT RULE:**
+> `POST /claims/discharge` **is the final submit** for inpatient claims!
+> **DO NOT call `submit()` after `discharge()`!** Calling `submit()` on an inpatient claim will be rejected by DHA with:
+> `"claim of service type INPATIENT cannot be submitted, use appropriate route for the claim"`
+>
+> Pass either `otp` (from `send_discharge_otp()`) or `discharge_auth_guid` (from biometric capture).
+>
+> **Resubmission consent exemption:** When resubmitting an inpatient claim after line corrections (`session.resubmit_lines()`), set `resubmission=True`. Resubmission is exempt from requiring a new discharge OTP or biometric GUID.
 
 ### 9.7 Pre-authorisation
 
 Needed when an intervention has `needs_preauth` (check `InterventionCoverage` or
 `ClaimIntervention.preauth_outstanding`).
 
-#### `request_preauth(intervention, *, service_start, service_end, items, diagnoses, doctors, notification_email, attachments=()) → Preauthorization`
+#### `request_preauth(intervention, *, service_start, service_end, items, diagnoses, doctors, notification_email, attachments=(), details=None) → Preauthorization`
 
 | Param | Type | Notes |
 |---|---|---|
@@ -770,16 +844,22 @@ Needed when an intervention has `needs_preauth` (check `InterventionCoverage` or
 | `doctors` | `list[PractitionerRef]` | |
 | `notification_email` | `str` | valid email; DHA sends updates here |
 | `attachments` | `list[Attachment]` | e.g. `PREAUTH_FORM` |
+| `details` | `PreauthDetails \| None` | specialized details: `ImagingDetails`, `OncologyDetails`, `OpticalDetails`, `RenalDetails`, `SurgicalDetails`, or `NoDetails` |
 
 Sends `POST /preauths` as multipart; `items/diagnoses/doctors/attachments` are JSON strings in form
-fields and attachment bytes are extra file parts. ⚠ The portal does not publish the inner schema of
-those four arrays; the SDK's encoding follows the API's own vocabulary and is **unverified on UAT**
-(see `docs/api/WORKFLOWS.md` Q3). If DHA rejects it, the fix is in one function.
+fields and attachment bytes are extra file parts.
 
 Returns **`Preauthorization`**: `guid`, `token`, `status`, `doctor_review_status`,
 `needs_doctor_approval`, `doctor_approved`, `doctors_required`, `is_request_phase`,
 `is_response_phase`, `total_estimated`, `interim_approved`, `final_approved`, `service_start/end`,
-`countdown`, `awaiting_doctor` *(prop)*, `decided` *(prop)*.
+`countdown`, `awaiting_doctor` *(prop)*, `decided` *(prop)*, `is_approved` *(prop)*,
+`needs_clarification` *(prop)*, `has_reached_payer` *(prop)*, `preauth_notes`.
+
+`Preauthorization.status` is a `PreauthStatus` enum:
+- **Facility Draft:** `DRAFT`, `PENDING_SUBMISSION`, `CANCELLED`
+- **Doctor Approval:** `DOCTOR_REQUEST_SENT`, `PENDING_DOCTOR_APPROVAL`, `DOCTOR_REQUEST_FAILED`
+- **Payer Review:** `ACTIVE`, `CLARIFICATION_AFTER_AUTOMATIC_CHECKS`
+- **Final Decision:** `FINALISED` (approved), `REJECTED`, `REJECTED_AFTER_APPROVAL`
 
 | Method | Sends | Returns |
 |---|---|---|
@@ -877,18 +957,159 @@ then the normal `preview` / `submit`.
 
 ---
 
-## 11. `sha.files`
+## 11. `sha.shr` — Shared Health Record
+
+DHA AfyaConnect Shared Health Record (SHR) module for clinical bundle exchange, observations, referrals, and longitudinal patient health records under patient consent.
+
+```python
+# Request consent from patient for SHR access
+consent = await sha.shr.request_consent(
+    cr_id=patient.value,
+    facility_id="F-1234",
+    requested_by="DR-5678",
+    visit_type=ShrVisitType.OUTPATIENT,
+)
+
+# Patient enters OTP sent by DHA
+verification = await sha.shr.verify(consent.consent_id, otp="123456", otp_record=consent.otp_record)
+shr_token = verification.token
+
+# Query patient referrals or submit clinical bundle
+referrals = await sha.shr.referrals(status="ACTIVE")
+receipt = await sha.shr.submit(shr_token, fhir_bundle_dict)
+```
+
+| Method | Sends | Returns |
+|---|---|---|
+| `request_consent(cr_id, facility_id, requested_by, visit_type=ShrVisitType.OUTPATIENT)` | `POST /shr/consent/request` | `ShrConsent` — `consent_id`, `otp_record`, `status` |
+| `verify(consent_id, otp, otp_record)` | `POST /shr/consent/verify` | `ShrVerification` — `token`, `expires_at`, `status` |
+| `resend_otp(consent_id)` | `POST /shr/consent/resend` | `ShrConsent` |
+| `status(consent_id)` | `GET /shr/consent/{consent_id}` | `ShrConsentState` |
+| `refresh(visit_id)` | `POST /shr/consent/refresh` | `ShrConsentTokenValue` |
+| `records(token, cr_id, practitioner_id, resources=(), *, resource_id='', page_token='', search=None)` | `GET /shr/records` with bearer consent token | `Mapping[str, Any]` (FHIR Bundle) |
+| `observations(token, subject, practitioner_uid, *, page_token='')` | `GET /shr/observations` | `Mapping[str, Any]` (FHIR Observations) |
+| `referrals(*, performer='', requester='', status='', count=0, page_token='')` | `GET /shr/referrals` | `Mapping[str, Any]` (FHIR ServiceRequests) |
+| `submit(token, bundle, *, callback_url='')` | `POST /shr/bundle` multipart / JSON | `ShrBundleReceipt` — `bundle_id`, `status`, `received_at` |
+| `security_labels()` | `GET /shr/security-labels` | `tuple[ShrSecurityLabel, ...]` |
+| `resource_labels(resource_name='', code='')` | `GET /shr/resource-labels` | `Mapping[str, Any]` |
+| `open_visits(cr_id, facility_id)` | `GET /shr/visits/open` | `list[str]` |
+| `close(visit_id)` | `POST /shr/visits/{visit_id}/close` | `ShrVisitClosed` |
+
+---
+
+## 12. `sha.callbacks` — Webhook event endpoints
+
+Manages real-time webhook endpoints where DHA delivers asynchronous events, including claims status updates, minor biometrics verification results, pre-authorisation decisions, and SHR bundle ingestion receipts.
+
+```python
+# Register a webhook endpoint for your facility tenant
+endpoint, op = await sha.callbacks.register(
+    tenant="FACILITY-100",
+    endpoint=NewCallbackEndpoint(
+        url="https://api.yourfacility.com/webhooks/dha",
+        description="Production eClaims & Biometrics listener",
+    ),
+    operation=NewCallbackOperation(action="CLAIMS_STATUS_UPDATE"),
+)
+```
+
+| Method | Sends | Returns |
+|---|---|---|
+| `register(tenant, endpoint, operation=None)` | `POST /callbacks/endpoints` | `tuple[CallbackEndpoint, CallbackOperation \| None]` |
+| `endpoints(tenant, entity_type=None)` | `GET /callbacks/endpoints` | `tuple[CallbackEndpoint, ...]` |
+| `update_endpoint(endpoint_id, changes)` | `PATCH /callbacks/endpoints/{id}` | `CallbackEndpoint` |
+| `pause_endpoint(endpoint_id)` | `POST /callbacks/endpoints/{id}/pause` | `CallbackEndpoint` |
+| `resume_endpoint(endpoint_id)` | `POST /callbacks/endpoints/{id}/resume` | `CallbackEndpoint` |
+| `delete_endpoint(endpoint_id)` | `DELETE /callbacks/endpoints/{id}` | `None` |
+| `operations(tenant, endpoint_id, action='')` | `GET /callbacks/endpoints/{id}/operations` | `tuple[CallbackOperation, ...]` |
+| `add_operation(tenant, endpoint_id, operation)` | `POST /callbacks/endpoints/{id}/operations` | `CallbackOperation` |
+| `operation(operation_id)` | `GET /callbacks/operations/{id}` | `CallbackOperation` |
+| `update_operation(operation_id, changes)` | `PATCH /callbacks/operations/{id}` | `CallbackOperation` |
+| `delete_operation(operation_id)` | `DELETE /callbacks/operations/{id}` | `None` |
+
+---
+
+## 13. `sha.facilities` & `sha.health_workers`
+
+Master facility and practitioner registry lookups against Kenya Ministry of Health / DHA master data.
+
+```python
+# Look up a facility by MFL Master Facility List code or FR code
+facility = await sha.facilities.find_by_fr_code("FR-12345")
+results = await sha.facilities.search(name="Nacare", identifier_type=FacilityIdentifierType.MFL_CODE)
+
+# Verify doctor registration with KMPDC / nursing council
+doctor = await sha.health_workers.find("A1234", regulator="KMPDC")
+if doctor:
+    print(f"Doctor verified: {doctor.full_name}, active: {doctor.is_active}")
+```
+
+| Method | Sends | Returns |
+|---|---|---|
+| `sha.facilities.find_by_fr_code(fr_code)` | `GET /facilities/{fr_code}` | `FacilityRecord \| None` |
+| `sha.facilities.search(*, name='', identifier='', identifier_type=FR_CODE)` | `GET /facilities/search` | `tuple[FacilityRecord, ...]` |
+| `sha.health_workers.find(registration_number, identification_type=REGISTRATION_NUMBER, regulator='')` | `GET /health-workers/{id}` | `HealthWorker \| None` |
+
+---
+
+## 14. `sha.files`
 
 Claim documents normally go through `session.attach(...)`. These are for standalone storage.
 
 | Method | Sends | Returns |
 |---|---|---|
-| `upload(filename, content: bytes, content_type="application/octet-stream")` | `POST /uploads` multipart `file` | `StoredFile` — `file_id`, `path` (the documented response is `{}`; fields appear if the server sends them) |
+| `upload(filename, content: bytes, content_type="application/octet-stream")` | `POST /uploads` multipart `file` | `StoredFile` — `file_id`, `path` |
 | `download_link(file_id)` | `GET /uploads/{file_id}` | `DownloadLink` — `url`, `message` |
 
 ---
 
-## 12. End-to-end recipes
+## 15. `smart_access` — Smart Applications biometric private health claims
+
+The `smart_access` package is bundled alongside `sha_claim` inside the same wheel. While `sha_claim` connects to the Kenya public health exchange (DHA AfyaConnect / SHA), `smart_access` connects to **Smart Applications International** (the biometric smart-card switch powering Kenya's private medical insurers: Jubilee, APA, Britam, Madison, AAR, Old Mutual, CIC, UAP, etc.).
+
+### 15.1 Architecture & Layers
+
+`smart_access` strictly adheres to Clean Architecture:
+- `domain/`: Pure models (`SmartMember`, `VisitSession`, `ClaimInvoice`, `ClaimInvoiceLine`, `CopaymentRule`, `RulesCheckRequest`). Zero external framework imports.
+- `use_cases/`: Workflows (`ValidateRules`, `SubmitSmartClaim`, `SubmitPreauth`).
+- `adapters/`: HTTP gateways translating wire payloads.
+- `infrastructure/`: OAuth2 token caching, retry policies, and httpx client.
+- `session.py`: High-level `SmartClaimSession` coordinating a live patient visit from card swipe to claim settlement.
+
+### 15.2 Client Initialization
+
+```python
+from smart_access import AsyncSmartClient, SmartSettings, SmartEnvironment
+
+# From explicit settings
+settings = SmartSettings(
+    client_id="YOUR_SMART_CLIENT_ID",
+    client_secret="YOUR_SMART_SECRET",
+    sp_id="YOUR_PROVIDER_SP_ID",
+    environment=SmartEnvironment.UAT,  # or SmartEnvironment.PRODUCTION
+)
+async with AsyncSmartClient(settings) as smart:
+    ...
+
+# Or automatically from SMART_* environment variables:
+async with AsyncSmartClient.from_env() as smart:
+    ...
+```
+
+### 15.3 `SmartClaimSession` & Resources
+
+| Resource | Methods | Purpose |
+|---|---|---|
+| `smart.sessions` | `list()`, `resume(session_id)`, `fetch_pending()`, `link()`, `close()` | Manage card-swipe/biometric POS terminal sessions |
+| `smart.members` | `get_details(member_number)`, `get_copayment_rule(member_number)` | Retrieve insured pool balances, copayment terms, and exclusions |
+| `smart.rules` | `validate(RulesCheckRequest)` | Real-time pre-billing rule engine (validates diagnoses against member benefit limits) |
+| `smart.clinical` | `post_admission()`, `post_discharge()`, `post_mapping()`, `post_record()`, `post_requests()` | Post clinical orders, bed assignments, and discharge summaries |
+| `smart.preauth` | `submit(PreauthRequest)`, `get_feedback(request_id)`, `add_attachment()` | Request elective/emergency pre-authorisation from private payer |
+| `smart.claims` | `submit(ClaimInvoice)`, `submit_interim()`, `check_status()`, `list_status_attempts()` | Submit final itemised electronic invoice to the insurer |
+
+---
+
+## 16. End-to-end recipes
 
 #### `set_coverage(principal, policy_number) → None`
 
@@ -897,7 +1118,7 @@ Chooses which member's policy pays for this visit: `principal` is the CR number 
 pays (not necessarily the patient), `policy_number` is `Scheme.policy_number` from eligibility — never
 composed locally. Call before adding lines or pre-auths. `RequestValidationError` on a blank policy number.
 
-### 12.1 Outpatient consultation (the common case)
+### 16.1 Outpatient consultation (the common case)
 
 ```python
 import asyncio
@@ -909,6 +1130,8 @@ from sha_claim import (
     IdentificationType,
     Money,
     Otp,
+    PractitionerRef,
+    RegulationBody,
     SubmissionOutcomeUnknownError,
 )
 
@@ -935,61 +1158,71 @@ async def outpatient(id_number: str, read_otp_from_patient) -> str:
         token_to_persist = session.consent_token.value  # save this if the visit spans requests
 
         # 5. Build it.
+        await session.add_doctor(PractitionerRef.registered("A1234", RegulationBody.KMPDC))
         await session.add_diagnosis("1A00", consultation.code)
         await session.add_line(consultation.code, Money.kes("1500"), quantity=1, diagnoses=["1A00"])
         await session.attach(Attachment.from_path("invoice.pdf", DocumentType.INVOICE), consultation.code)
 
         # 6. Check, then submit once.
         preview = await session.preview()
-        print("server total:", preview.total_amount)
+        await session.send_discharge_otp(patient)
+        discharge_otp = Otp(read_otp_from_patient())
+
         try:
-            claim = await session.submit("INV-2026-000123")
+            claim = await session.submit(
+                preview.invoice_number,
+                discharge_reason=DischargeReason.RECOVERED,
+                otp=discharge_otp,
+            )
         except SubmissionOutcomeUnknownError:
             claim = await session.preview()
         return claim.consent_token.value
-
-
-asyncio.run(outpatient("00000000", lambda: input("OTP: ")))
 ```
 
-### 12.2 Inpatient with discharge
+### 16.2 Inpatient with discharge (The final submit)
 
 ```python
+# 1. Open inpatient visit
 session = await sha.claims.open_visit(patient, ServiceType.INPATIENT, ["SHA-08-005"], otp)
+await session.add_doctor(PractitionerRef.registered("A1234", RegulationBody.KMPDC))
 await session.add_diagnosis("JB0Z", "SHA-08-005")
 await session.add_line("SHA-08-005", Money.kes("10000"))
-# patient can't consent to discharge herself → register next of kin first
+
+# 2. Register next-of-kin if patient cannot receive OTP directly
 await session.add_next_of_kin(
     full_name="Jane Doe", id_number="12345678", id_type=NextOfKinIdType.NATIONAL_ID, contact_value="+2547…"
 )
 await session.send_discharge_otp(patient)
-await session.discharge(
+
+# 3. Final discharge: this IS the final submission. DO NOT call session.submit() afterwards!
+claim = await session.discharge(
     reason=DischargeReason.RECOVERED,
-    invoice_number="INV-1",
-    otp=read_otp(),  # discharged_at defaults to now
+    invoice_number="INV-2026-000456",
+    otp=read_otp(),
 )
-await session.submit("INV-1")
+print("Inpatient claim submitted successfully, tracking:", claim.invoice_number)
 ```
 
-### 12.2a Critical care, where SHA pays by the day
+### 16.3 Critical care, where SHA pays by the day (Single line rule)
 
 ```python
 session = await sha.claims.open_visit(patient, ServiceType.INPATIENT, ["SHA-03-001"], otp)  # ICU CARE
+await session.add_doctor(doctor)
 await session.add_diagnosis("JB0Z", "SHA-03-001")
-await session.add_line("SHA-03-001", Money.kes("25000"))  # your own bed charge, as usual
+
+# RULE: Only ONE claim line per diem is allowed across the entire stay
+await session.add_line("SHA-03-001", Money.kes("25000"))
 
 claim = await session.preview()
 bed = next(i for i in claim.interventions if i.is_per_diem)
 allowance = bed.per_diem_allowance  # Money | None — what SHA covers for the stay so far
 
-# anything the bill carries above the allowance is the patient's, or an exclusion on your invoice
+# Anything above the per diem allowance is billed to the patient / excess copay
 if allowance is not None and claim.total_amount and claim.total_amount > allowance:
     excess = claim.total_amount - allowance
 ```
 
-`allowance is None` means SHA published neither an accrual nor a KEPH-level rate — unknown, not nothing. §9.1.
-
-### 12.3 Something that needs pre-authorisation
+### 16.4 Something that needs pre-authorisation
 
 ```python
 session = await sha.claims.open_visit(patient, ServiceType.INPATIENT, ["SHA-08-006"], otp)  # Cesarean
@@ -1002,46 +1235,94 @@ pa = await session.request_preauth(
     doctors=[PractitionerRef.registered("A1234", RegulationBody.KMPDC)],
     notification_email="claims@yourfacility.example",
     attachments=[Attachment.from_path("preauth.pdf", DocumentType.PREAUTH_FORM)],
+    details=SurgicalDetails(procedure_name="Elective Lower Segment C-Section"),
 )
 if pa.awaiting_doctor:
     await session.request_doctor_consent(
         "SHA-08-006", PractitionerRef.registered("A1234", RegulationBody.KMPDC)
     )
-# poll later:
+
+# Poll or await callback:
 for p in await session.preauths():
-    print(p.status, p.final_approved)
+    if p.is_approved:
+        print("Payer approved preauth:", p.final_approved)
+    elif p.needs_clarification:
+        print("Payer notes:", p.preauth_notes)
 ```
 
-### 12.4 Emergency
+### 16.5 Minors fingerprint capture via `sha.biometrics`
 
 ```python
-doctor = PractitionerRef.registered("A1234", RegulationBody.KMPDC)
-protocols = await sha.emergency.protocols("SHA-19-001")
-session = await sha.emergency.open_case(
-    doctor,
-    "ER-0917",
-    BroughtBy.PARAMEDICS,
-    ModeOfArrival.AMBULANCE,
-    ["SHA-19-001"],
-    patient=None,
-    notes="RTA, unconscious on arrival",  # notes are mandatory on SHA's side
-)  # unidentified casualty — interventions must be emergency-fund ones (`InterventionCoverage.is_emergency`)
-await session.add_emergency_doctor(doctor)
-await session.add_protocol(protocols[0].code, "SHA-19-001", protocols[0].tariff, diagnoses=["NF0A"])
-await session.submit(reason_for_unknown_patient="unconscious, no ID")
+from sha_claim.domain.biometrics import CaptureStation
+
+station = CaptureStation(workstation_id="STN-01", device_id="DEV-FINGERPRINT-USB", agent_id="OP-007")
+
+# Check status first
+status = await sha.biometrics.enrollment_status(child_patient_id)
+if not status.is_enrolled:
+    # Trigger scanner enrolment on station
+    job = await sha.biometrics.enrol(child_patient_id, position=1, station=station)
+    print(f"Scan fingerprint on station {station.workstation_id}, job {job.job_id}")
+
+# Match fingerprint during clinical visit
+match_attempt = await sha.biometrics.match(child_patient_id, station=station, position=1)
+result = await sha.biometrics.match_status(match_attempt.match_id)
+if result.is_matched:
+    print("Child biometric matched successfully!")
 ```
 
-### 12.5 Resume a claim tomorrow
+### 16.6 Biometric patient discharge (Fingerprint instead of OTP)
 
 ```python
-session = sha.claims.resume(token_from_your_db)
-claim = await session.preview()
-status = await session.payer_status(claim.invoice_number.value)
+# Discharge authenticated using biometric device GUID
+auth_guid = "bio-auth-98765-xyz"
+
+claim = await session.discharge(
+    reason=DischargeReason.RECOVERED,
+    invoice_number="INV-2026-000789",
+    discharge_auth_guid=auth_guid,  # Pass biometric GUID in place of OTP
+)
+```
+
+### 16.7 Smart Access: Private insurer swipe-to-claim session
+
+```python
+from smart_access import AsyncSmartClient, RulesCheckRequest, ClaimInvoice, ClaimInvoiceLine
+
+async with AsyncSmartClient.from_env() as smart:
+    # 1. Resume active card-swipe session created by physical Smart POS terminal
+    sessions = await smart.sessions.list()
+    active_sess = sessions[0]
+    claim_session = smart.session(active_sess.session_id)
+
+    # 2. Member eligibility & pool balances
+    member = await claim_session.get_members()
+    print("Member name:", member.full_name, "Benefit pool:", member.pool_balance)
+
+    # 3. Validate billing rules before submission
+    validation = await claim_session.validate_rules(
+        RulesCheckRequest(
+            member_number=member.member_number,
+            diagnosis_codes=["A09"],
+            lines=[{"code": "CONS-01", "amount": 2500}],
+        )
+    )
+    if not validation.passed:
+        raise RuntimeError(f"Rule check failed: {validation.rejection_reason}")
+
+    # 4. Submit invoice to private insurer
+    result = await claim_session.post_claim(
+        ClaimInvoice(
+            invoice_number="INV-SMART-001",
+            lines=[ClaimInvoiceLine(item_code="CONS-01", quantity=1, unit_price=2500)],
+        )
+    )
+    print("Electronic voucher generated:", result.voucher_number)
 ```
 
 ---
 
-## 13. Testing code that uses the SDK
+## 17. Testing code that uses the SDK
 
 You have three levels, cheapest first.
 
@@ -1073,7 +1354,7 @@ Realistic payloads for every endpoint are in `docs/api/spec/examples.json` (the 
 
 ---
 
-## 14. Gotchas
+## 18. Gotchas & operational lessons
 
 1. **CAPITATION interventions must be authorised as `ServiceType.CAPITATION`, not `OUTPATIENT`** —
    the server rejects the latter even though the docs don't list CAPITATION for that endpoint. Use
@@ -1084,11 +1365,8 @@ Realistic payloads for every endpoint are in `docs/api/spec/examples.json` (the 
 4. **Persist `consent_token.value`, not the object's `str()`** — `str()` is redacted on purpose.
 5. **`Money` refuses floats.** `Money.kes("1500.50")` or `Money.kes(1500)`.
 6. **Diagnosis codes are validated locally.** `"malaria"` raises before any request.
-7. **Server status strings (`workflow_state`, `claim_auth_status`, preauth `status`) are raw `str`** —
-   DHA hasn't documented the vocabulary. Log what you see; the SDK will promote them to enums as
-   values are confirmed.
-8. **Lenient enums**: `PaymentMechanism("SOMETHING NEW")` doesn't raise; check `.is_known` if you
-   care.
+7. **Server status strings (`workflow_state`, `claim_auth_status`) are raw `str`**; preauth `status` is strongly typed via `PreauthStatus` enum with 11 confirmed states.
+8. **Lenient enums**: `PaymentMechanism("SOMETHING NEW")` doesn't raise; check `.is_known` if you care.
 9. **Every result has `.extra`** with unmodelled server fields. Read-only.
 10. **Reads retry, writes don't.** If you wrap a write in your own retry, you own the duplicate.
 11. **The facility comes from your credentials, or from the scope you set.** No method takes a facility
@@ -1099,11 +1377,33 @@ Realistic payloads for every endpoint are in `docs/api/spec/examples.json` (the 
 13. **ePrescriptions are blocked on UAT by `patient_instruction`.** 36 candidate values rejected, including
     every member of DHA's own published value set; no enumeration exists in any published source. `dispense`
     works once a prescription exists. `WORKFLOWS.md` §6.1 has the elimination table — don't re-guess it.
-14. **Pre-auth nested arrays are unverified on UAT** (Q3). Everything else in this guide is either
-    live-verified or asserted against the portal's published examples.
+14. **Pre-auth nested arrays:** strongly typed with polymorphic `PreauthDetails` (`ImagingDetails`, `OncologyDetails`, `SurgicalDetails`, etc.).
+15. **Inpatient submit is `discharge()`:** Never call `session.submit()` after `session.discharge()`. DHA rejects with *"claim of service type INPATIENT cannot be submitted, use appropriate route for the claim"*.
+16. **Per-diem single claim line:** Only ONE claim line per diem is permitted across an entire claim. Additional bed days are paid through accrual and `per_diem_allowance`.
+17. **Biometric discharge field:** Pass `discharge_auth_guid` (not `auth_guid`) to `session.discharge()` or `session.submit()`.
+18. **Inpatient resubmission consent exemption:** When resubmitting reworked inpatient lines, pass `resubmission=True` to `discharge()` to bypass OTP / biometric consent requirement.
+19. **`BIOMETRICS_NOT_FOUND_OTP_ALLOWED`:** When biometric verification fails with this status, prompt the UI for OTP and call `authorize()` with OTP immediately.
+20. **Dual package isolation:** `sha_claim` and `smart_access` reside in the same wheel but are strictly decoupled behind Clean Architecture boundaries.
 
 ---
-## 15. Appendix — result objects
+
+## 19. Contributing & Clean Architecture compliance
+
+The repository enforces strict architectural boundaries using `import-linter`, `ruff`, and `mypy --strict`.
+
+- **Dependencies point inward only:** Frameworks/Drivers &rarr; Interface Adapters &rarr; Use Cases &rarr; Entities (Domain).
+- **Domain independence:** No domain module may import from `adapters`, `infrastructure`, `client`, or third-party HTTP/ORM libraries.
+- Run verification before committing:
+  ```bash
+  ruff check .
+  mypy --config-file pyproject.toml src tests
+  pytest tests -m "not live"
+  lint-imports
+  ```
+
+---
+
+## 20. Appendix — result objects
 
 Generated from the code. All are frozen dataclasses: read fields, don't mutate. `extra` holds unmodelled server fields.
 

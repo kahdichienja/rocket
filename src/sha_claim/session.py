@@ -30,8 +30,10 @@ from sha_claim.domain.emergency import EmtClaim, ProtocolLine
 from sha_claim.domain.enums import (
     CancelReason,
     DischargeReason,
+    DispenseStatus,
     DoctorConsentRequestType,
     NextOfKinIdType,
+    PrescriptionStatus,
     ServiceType,
 )
 from sha_claim.domain.identifiers import AttachmentId, ConsentToken, InvoiceNumber, LineGuid, PatientId
@@ -181,6 +183,8 @@ class ClaimSession:
         service_identifier: str = "",
         practitioner: PractitionerRef | None = None,
         attachments: Sequence[LineAttachment] = (),
+        prescription_status: PrescriptionStatus | None = None,
+        dispense_status: DispenseStatus | None = None,
     ) -> ClaimLine:
         """`POST /claims/lines` — bill an item on the visit.
 
@@ -197,6 +201,15 @@ class ClaimSession:
         a 400 that names none of it. See `VirtualClaim.line_blockers`. A session with no snapshot yet
         (resumed from a bare token, before `preview()`) has nothing to check against and is left to the
         server.
+
+        **`prescription_status` and `dispense_status` are required on PHC claims** from 2026-12-04 ("PHC
+        Dispensing"), and DHA takes them **together or not at all**. Both answer a question about the
+        visit rather than this line, and UAT accepts the pair repeated on every line, which is how to
+        send it. Neither is defaulted: a guessed status files a stock-out that did not happen.
+
+        The wire values carry **spaces, not underscores** (`NOT ISSUED`), contrary to DHA's changelog,
+        and `dispense_status` has a `PARTIALLY ISSUED` that no DHA document mentions. See
+        `DispenseStatus` for the pairing rules and for the one case DHA cannot presently accept at all.
         """
         code = InterventionCode.of(intervention)
         blockers = self.claim.line_blockers(code, unit_price) if self.claim is not None else ()
@@ -214,6 +227,8 @@ class ClaimSession:
                 service_identifier=service_identifier,
                 practitioner=practitioner,
                 attachments=tuple(attachments),
+                prescription_status=prescription_status,
+                dispense_status=dispense_status,
             )
         except ValueError as exc:
             raise RequestValidationError([Violation("line", str(exc))]) from exc

@@ -1,13 +1,29 @@
 import json
 from datetime import UTC, date, datetime
 
+import pytest
+
 from sha_claim.adapters.wire import requests
 from sha_claim.adapters.wire.transport import TimeoutKind
 from sha_claim.domain.attachments import Attachment
-from sha_claim.domain.claim import Discharge, LineEdit, NewClaimLine, NextOfKin, Submission
+from sha_claim.domain.claim import (
+    Discharge,
+    LineEdit,
+    NewClaimLine,
+    NextOfKin,
+    Submission,
+    dispensing_blockers,
+    sendable_dispensing,
+)
 from sha_claim.domain.codes import DocumentType, Icd11Code, InterventionCode, SchemeCode
 from sha_claim.domain.consent import Otp
-from sha_claim.domain.enums import CancelReason, DischargeReason, NextOfKinIdType
+from sha_claim.domain.enums import (
+    CancelReason,
+    DischargeReason,
+    DispenseStatus,
+    NextOfKinIdType,
+    PrescriptionStatus,
+)
 from sha_claim.domain.identifiers import (
     AttachmentId,
     ClaimGuid,
@@ -46,6 +62,115 @@ def test_add_line_is_multipart_with_json_encoded_diagnoses() -> None:
     minimal = requests.add_line(TOKEN, NewClaimLine(CODE, Money.kes(1), 1))
     assert minimal.form is not None
     assert set(minimal.form) == {"consent_token", "intervention_code", "unit_price", "quantity"}
+
+
+def test_dispensing_statuses_use_dhas_real_wire_values() -> None:
+    """DHA's changelog says `NOT_ISSUED`; the server says otherwise, and the server wins.
+
+    Established against UAT on 2026-12-03:
+    `invalid dispense_status "NOT_ISSUED": must be ISSUED, NOT ISSUED or PARTIALLY ISSUED`.
+    """
+    r = requests.add_line(
+        TOKEN,
+        NewClaimLine(
+            CODE,
+            Money.kes("1500"),
+            1,
+            prescription_status=PrescriptionStatus.ISSUED,
+            dispense_status=DispenseStatus.NOT_ISSUED,
+        ),
+    )
+    assert r.form is not None
+    assert r.form["prescription_status"] == "ISSUED"
+    assert r.form["dispense_status"] == "NOT ISSUED"  # space, not underscore
+
+    partial = requests.add_line(
+        TOKEN,
+        NewClaimLine(
+            CODE,
+            Money.kes("1500"),
+            1,
+            prescription_status=PrescriptionStatus.ISSUED,
+            dispense_status=DispenseStatus.PARTIALLY_ISSUED,
+        ),
+    )
+    assert partial.form is not None and partial.form["dispense_status"] == "PARTIALLY ISSUED"
+
+    # Unset is left off the form: defaulting would file a stock-out nobody reported.
+    neither = requests.add_line(TOKEN, NewClaimLine(CODE, Money.kes("1500"), 1))
+    assert neither.form is not None
+    assert "prescription_status" not in neither.form and "dispense_status" not in neither.form
+
+
+def test_dispensing_statuses_are_all_or_nothing() -> None:
+    """UAT: "dispense_status is required when prescription_status is sent", and the reverse."""
+    for kwargs in (
+        {"prescription_status": PrescriptionStatus.ISSUED},
+        {"dispense_status": DispenseStatus.ISSUED},
+    ):
+        with pytest.raises(ValueError, match="go together"):
+            NewClaimLine(CODE, Money.kes("1500"), 1, **kwargs)
+
+
+def test_no_prescription_demands_not_applicable_and_dha_cannot_take_it() -> None:
+    """The one combination DHA requires and its own decoder refuses.
+
+    `prescription_status=NOT ISSUED` is answered with "dispense_status must be NOT APPLICABLE when no
+    prescription was issued"; `NOT APPLICABLE` is then refused by the decoder at every spelling. The
+    command enforces the stated rule; `dispensing_blockers` reports the defect without raising, so a
+    fixed server does not need a new release to become usable.
+    """
+    with pytest.raises(ValueError, match="NOT APPLICABLE"):
+        NewClaimLine(
+            CODE,
+            Money.kes("1500"),
+            1,
+            prescription_status=PrescriptionStatus.NOT_ISSUED,
+            dispense_status=DispenseStatus.ISSUED,
+        )
+
+    line = NewClaimLine(
+        CODE,
+        Money.kes("1500"),
+        1,
+        prescription_status=PrescriptionStatus.NOT_ISSUED,
+        dispense_status=DispenseStatus.NOT_APPLICABLE,
+    )
+    r = requests.add_line(TOKEN, line)
+    assert r.form is not None and r.form["dispense_status"] == "NOT APPLICABLE"
+
+    blockers = dispensing_blockers(line.prescription_status, line.dispense_status)
+    assert len(blockers) == 1 and "decoder rejects" in blockers[0].message
+    assert dispensing_blockers(PrescriptionStatus.ISSUED, DispenseStatus.NOT_ISSUED) == ()
+    assert dispensing_blockers(None, None) == ()
+    assert dispensing_blockers(PrescriptionStatus.ISSUED, None)[0].code == "dispensing_status"
+
+
+def test_sendable_dispensing_degrades_loudly_not_silently() -> None:
+    """A facility that issued no prescription can send nothing, or send the truth and be refused.
+
+    `sendable_dispensing` picks the first and hands back the reason, so the caller can log that the
+    answer went unreported instead of filing the line as though it had never been asked.
+    """
+    assert sendable_dispensing(PrescriptionStatus.ISSUED, DispenseStatus.PARTIALLY_ISSUED) == (
+        PrescriptionStatus.ISSUED,
+        DispenseStatus.PARTIALLY_ISSUED,
+        (),
+    )
+    assert sendable_dispensing(None, None) == (None, None, ())
+
+    prescription, dispense, dropped = sendable_dispensing(
+        PrescriptionStatus.NOT_ISSUED, DispenseStatus.NOT_APPLICABLE
+    )
+    assert prescription is None and dispense is None
+    assert len(dropped) == 1 and "NOT ISSUED" in dropped[0].message
+    # and the degraded pair is one NewClaimLine will actually build
+    assert (
+        NewClaimLine(
+            CODE, Money.kes("10"), 1, prescription_status=prescription, dispense_status=dispense
+        ).prescription_status
+        is None
+    )
 
 
 def test_attachment_is_multipart_with_file_and_upload_timeout() -> None:

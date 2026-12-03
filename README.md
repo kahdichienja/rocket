@@ -695,7 +695,7 @@ if bed:
 
 ### 9.3 Billing lines
 
-#### `add_line(intervention, unit_price, quantity=1, *, scheme_code=None, charge_date=None, diagnoses=(), service_name="", service_identifier="", practitioner=None, attachments=()) → ClaimLine`
+#### `add_line(intervention, unit_price, quantity=1, *, scheme_code=None, charge_date=None, diagnoses=(), service_name="", service_identifier="", practitioner=None, attachments=(), prescription_status=None, dispense_status=None) → ClaimLine`
 
 | Param | Type | Notes |
 |---|---|---|
@@ -709,10 +709,13 @@ if bed:
 | `service_identifier` | `str` | your own charge/order reference, for reconciliation |
 | `practitioner` | `PractitionerRef \| None` | attending doctor — one per claim |
 | `attachments` | `LineAttachment(document_title, Attachment)` … | files sent with the line ("Add Combined Billing Details") |
+| `prescription_status` | `PrescriptionStatus \| None` | **required on PHC claims** — `ISSUED` / `NOT ISSUED` |
+| `dispense_status` | `DispenseStatus \| None` | **required on PHC claims** — `ISSUED` / `NOT ISSUED` / `PARTIALLY ISSUED`. Send with `prescription_status` or not at all |
 
 Sends `POST /claims/lines` as **multipart/form-data**: `consent_token, intervention_code,
 unit_price ("1500.00"), quantity, [scheme_code], [charge_date], [diagnoses = JSON array],
 [service_name], [service_identifier], [practitioner_identification_type/number, practitioner_regulation_body],
+[prescription_status], [dispense_status],
 [attachments = JSON array of {document_title, document_type, file_field_name}]` plus one binary part per
 attachment named `attachment_0`, `attachment_1`, … (upload timeout applies when files are present).
 

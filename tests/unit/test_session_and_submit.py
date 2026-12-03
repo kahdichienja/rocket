@@ -33,9 +33,11 @@ from sha_claim.domain.enums import (
     CancelReason,
     ClaimWorkflowState,
     DischargeReason,
+    DispenseStatus,
     ModeOfArrival,
     NextOfKinIdType,
     PaymentMechanism,
+    PrescriptionStatus,
     ServiceType,
 )
 from sha_claim.domain.identifiers import (
@@ -363,6 +365,25 @@ async def test_session_threads_the_token_and_coerces_strings() -> None:
     assert all(c[1][0] == TOKEN for c in gw.calls if c[0] not in {"edit_line"})
     assert gw.calls[0][1][1] == CODE  # coerced and upper-cased
     assert gw.calls[1][1][1] == Icd11Code("1A00")
+
+
+async def test_add_line_passes_the_dispensing_statuses_through() -> None:
+    """PHC claims carry them; everything else leaves them unset, and unset must stay unset."""
+    gw = FakeGateway()
+    s = ClaimSession(gateways(claims=gw), TOKEN)
+    await s.add_line(
+        "SHA-12-001",
+        Money.kes("100"),
+        1,
+        prescription_status=PrescriptionStatus.ISSUED,
+        dispense_status=DispenseStatus.NOT_ISSUED,
+    )
+    await s.add_line("SHA-12-001", Money.kes("100"), 1)
+
+    phc, other = (call[1][1] for call in gw.calls if call[0] == "add_line")
+    assert phc.prescription_status is PrescriptionStatus.ISSUED
+    assert phc.dispense_status is DispenseStatus.NOT_ISSUED
+    assert other.prescription_status is None and other.dispense_status is None
 
 
 async def test_session_local_validation_short_circuits() -> None:

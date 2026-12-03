@@ -140,14 +140,30 @@ def send_visit_otp(patient: PatientId, codes: Sequence[InterventionCode]) -> Wir
 
 
 def get_authorization(token: str, guid: str, beneficiary: PatientId | None) -> WireRequest:
-    params = {"token": token, "guid": guid}
+    """`GET /claims/authorizations` — **either** `token` or `guid` identifies the record.
+
+    Both were sent unconditionally, including as empty strings when a caller held only one. UAT answers
+    either one alone (2026-12-03), and an empty parameter reads to the server as no parameter at all —
+    which is the refusal `list` now meets. Empties are dropped so holding one identifier is enough.
+    """
+    params = {k: v for k, v in (("token", token), ("guid", guid)) if v and v.strip()}
     if beneficiary is not None:
         params["beneficiary_code"] = beneficiary.value
     return WireRequest("GET", "/claims/authorizations", params=params)
 
 
 def list_authorizations(beneficiary: PatientId) -> WireRequest:
-    """Undocumented but live on UAT: `token`/`guid` may be omitted; the whole history for a beneficiary comes back."""
+    """`GET /claims/authorizations` with only `beneficiary_code` — **DHA no longer answers this.**
+
+    It was undocumented and live; as of UAT 2026-12-03 it is refused with *missing required fields:
+    kindly provide guid or token to fetch an authorization*, and `beneficiary_code` with a `status`
+    filter is refused the same way. Either identifier alone still works, so what is gone is the
+    beneficiary-wide *listing*, not the lookup.
+
+    The request is still built and still sent, rather than short-circuited here, so that the day DHA
+    restores it the capability comes back without a release. `ConsentResource.list` explains the
+    refusal and names what to do instead.
+    """
     return WireRequest("GET", "/claims/authorizations", params={"beneficiary_code": beneficiary.value})
 
 
@@ -250,6 +266,13 @@ def add_line(token: ConsentToken, line: NewClaimLine) -> WireRequest:
         form["service_name"] = line.service_name
     if line.service_identifier:
         form["service_identifier"] = line.service_identifier
+    # "PHC Dispensing", live 2026-12-04. Sent only when set: the changelog calls both fields optional
+    # for non-PHC claims and the API reference does not carry them at all yet, so an unset field is
+    # left off the form rather than defaulted — a guessed NOT_ISSUED would be a reported stock-out.
+    if line.prescription_status is not None:
+        form["prescription_status"] = line.prescription_status.value
+    if line.dispense_status is not None:
+        form["dispense_status"] = line.dispense_status.value
     if line.practitioner is not None:
         form["practitioner_identification_type"] = line.practitioner.identification_type.value
         form["practitioner_identification_number"] = line.practitioner.identification_number

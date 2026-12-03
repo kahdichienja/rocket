@@ -18,8 +18,10 @@ from sha_claim.domain.consent import Otp
 from sha_claim.domain.enums import (
     ClaimWorkflowState,
     DischargeReason,
+    DispenseStatus,
     NextOfKinIdType,
     PaymentMechanism,
+    PrescriptionStatus,
     ServiceType,
 )
 from sha_claim.domain.identifiers import (
@@ -370,10 +372,34 @@ class NewClaimLine:
     service_identifier: str = ""
     practitioner: PractitionerRef | None = None
     attachments: tuple[LineAttachment, ...] = ()
+    prescription_status: PrescriptionStatus | None = None
+    """Whether this visit had a prescription written. **Required on PHC claims** from 2026-12-04.
+
+    Sits on the line because that is the field DHA added it to, but the question it answers is about the
+    *visit* — "the patient visits (claims) for which a prescription was issued". UAT accepts the pair
+    repeated on every line of a claim, which is how to send it.
+    """
+    dispense_status: DispenseStatus | None = None
+    """Whether the medicines were handed over. **Required on PHC claims** from 2026-12-04.
+
+    Pairs with `prescription_status` under rules the server enforces and `DispenseStatus` documents —
+    including one, `prescription_status=NOT ISSUED`, that DHA's own decoder currently makes unsendable.
+    """
 
     def __post_init__(self) -> None:
         if Decimal(self.quantity) <= 0:
             raise ValueError("quantity must be positive")
+        # Both or neither: DHA refuses one without the other, in those words, and the refusal costs a
+        # round trip and rolls back the diagnoses and attachments sent with it.
+        if (self.prescription_status is None) != (self.dispense_status is None):
+            raise ValueError(
+                "prescription_status and dispense_status go together: DHA refuses one without the other"
+            )
+        if (
+            self.prescription_status is PrescriptionStatus.NOT_ISSUED
+            and self.dispense_status is not DispenseStatus.NOT_APPLICABLE
+        ):
+            raise ValueError("dispense_status must be NOT APPLICABLE when prescription_status is NOT ISSUED")
         # DHA refuses a zero price at the decode step — "unit price must be greater than 0" — and the
         # 400 names neither the line nor the claim, so an unpriced service is caught here instead.
         if self.unit_price.amount <= 0:
@@ -384,6 +410,66 @@ class NewClaimLine:
     @property
     def total(self) -> Money:
         return self.unit_price * Decimal(self.quantity)
+
+
+def dispensing_blockers(
+    prescription: PrescriptionStatus | None, dispense: DispenseStatus | None
+) -> tuple[Blocker, ...]:
+    """Reasons DHA will refuse this pair of dispensing statuses, as of UAT 2026-12-03.
+
+    Separate from `NewClaimLine.__post_init__`, which raises on the two rules that are plainly the
+    contract, because this one reports a **server defect** and a defect gets fixed. Raising on it would
+    leave every caller refused by a stale SDK the day DHA repairs its decoder; reporting it lets a desk
+    read what is wrong, and lets a caller send it anyway and see for itself.
+
+    The defect: `prescription_status=NOT ISSUED` requires `dispense_status=NOT APPLICABLE` — the
+    business layer says so in those words — and the decoder refuses `NOT APPLICABLE` at every spelling
+    tried. So a visit that issued no prescription cannot currently be reported at all, which is half of
+    what "PHC Dispensing" asked facilities to report.
+    """
+    if prescription is None and dispense is None:
+        return ()
+    if prescription is None or dispense is None:
+        return (
+            Blocker(
+                "dispensing_status",
+                "prescription_status and dispense_status must be sent together",
+            ),
+        )
+    if prescription is PrescriptionStatus.NOT_ISSUED:
+        return (
+            Blocker(
+                "dispensing_status",
+                "DHA cannot currently accept prescription_status=NOT ISSUED: its rule requires "
+                "dispense_status=NOT APPLICABLE and its decoder rejects that value (UAT 2026-12-03)",
+            ),
+        )
+    return ()
+
+
+def sendable_dispensing(
+    prescription: PrescriptionStatus | None, dispense: DispenseStatus | None
+) -> tuple[PrescriptionStatus | None, DispenseStatus | None, tuple[Blocker, ...]]:
+    """The dispensing statuses DHA can actually take today, and what had to be dropped to get there.
+
+    The honest answer and the sendable answer are not the same thing while DHA's decoder refuses
+    `NOT APPLICABLE`. A PHC visit that issued no prescription has, right now, two options: send
+    nothing and have the line accepted, or send the truth and have the line refused. This returns the
+    first, along with the `Blocker` that says what was lost — so a caller degrades **loudly** rather
+    than quietly filing a line as though the question had never been asked.
+
+        prescription, dispense, dropped = sendable_dispensing(p, d)
+        line = NewClaimLine(code, price, qty, prescription_status=prescription, dispense_status=dispense)
+        for blocker in dropped:
+            log.warning("dispensing status not filed: %s", blocker.message)
+
+    Deliberately a separate call rather than something `add_line` does for you. Dropping a facility's
+    answer is a reporting decision, and a library that made it silently would leave a desk believing
+    it had reported a stock-out it had not. When DHA repairs the decoder this returns the pair
+    unchanged and the blockers go empty, with no change at the call site.
+    """
+    blockers = dispensing_blockers(prescription, dispense)
+    return (None, None, blockers) if blockers else (prescription, dispense, ())
 
 
 @dataclass(frozen=True, slots=True)

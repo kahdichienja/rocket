@@ -89,6 +89,56 @@ class DischargeReason(StrEnum):
     OTHER = "OTHER"
 
 
+class PrescriptionStatus(StrEnum):
+    """`prescription_status` on a claim line — DHA's "PHC Dispensing", live 2026-12-04.
+
+    **The wire values carry a space, not an underscore.** DHA's changelog says `NOT_ISSUED`; the server
+    refuses it — *invalid prescription_status "NOT_ISSUED": must be ISSUED or NOT ISSUED* (UAT,
+    2026-12-03). Case-sensitive too: `not issued` is refused the same way.
+
+    `dispense_status` is a **different and longer** vocabulary, which is why these are two enums and not
+    one. See `DispenseStatus` for the pairing rules — the two fields are all-or-nothing.
+    """
+
+    ISSUED = "ISSUED"
+    NOT_ISSUED = "NOT ISSUED"
+
+
+class DispenseStatus(StrEnum):
+    """`dispense_status` on a claim line — DHA's "PHC Dispensing", live 2026-12-04.
+
+    Four values, of which DHA's changelog names two and DHA's own error message names three. Established
+    against UAT on 2026-12-03, one day before go-live:
+
+    * `ISSUED`, `NOT ISSUED`, `PARTIALLY ISSUED` — what the decoder accepts, verbatim from its refusal
+      of an unknown value: *must be ISSUED, NOT ISSUED or PARTIALLY ISSUED*. `PARTIALLY ISSUED` is in
+      no DHA document at all; a facility that dispensed part of a prescription has no other way to say so.
+    * `NOT_APPLICABLE` — named only by the business rule, and **currently impossible to send**. See below.
+
+    **The pairing rules, all server-enforced:**
+
+    * Send both fields or neither — *"dispense_status is required when prescription_status is sent"*, and
+      the same sentence the other way round. `line_dispensing_blockers` catches this locally.
+    * `prescription_status=ISSUED` takes any of `ISSUED`, `NOT ISSUED`, `PARTIALLY ISSUED`. All three are
+      accepted; `ISSUED` + `NOT ISSUED` is the stock-out this feature exists to count.
+    * `prescription_status=NOT ISSUED` demands `NOT APPLICABLE` — *"dispense_status must be NOT
+      APPLICABLE when no prescription was issued"*.
+
+    **…and that last case cannot be filed.** The business layer insists on `NOT APPLICABLE` and the
+    decoder rejects it, at every spelling tried (`NOT APPLICABLE`, `NOT_APPLICABLE`, `Not Applicable`,
+    `NA`, `N/A`). So on UAT there is **no way to report a visit that issued no prescription** — which is
+    half of what DHA asked facilities to start reporting. The value is modelled rather than omitted
+    because the server names it as mandatory and will presumably accept it once the decoder is fixed;
+    until then `line_dispensing_blockers` explains the deadlock instead of letting a desk meet it as a
+    bare 400.
+    """
+
+    ISSUED = "ISSUED"
+    NOT_ISSUED = "NOT ISSUED"
+    PARTIALLY_ISSUED = "PARTIALLY ISSUED"
+    NOT_APPLICABLE = "NOT APPLICABLE"
+
+
 class DoctorConsentRequestType(StrEnum):
     PREAUTH_DOCTOR_APPROVAL = "PREAUTH_DOCTOR_APPROVAL_REQUEST"
     EMERGENCY_CLAIM_DOCTOR_APPROVAL = "EMERGENCY_CLAIM_DOCTOR_APPROVAL_REQUEST"

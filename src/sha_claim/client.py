@@ -304,15 +304,35 @@ class ConsentResource:
         return await self._gateway.send_otp(PatientId.of(patient), codes)
 
     async def get(
-        self, token: str, guid: str, patient: PatientId | str | None = None
+        self, token: str = "", guid: str = "", patient: PatientId | str | None = None
     ) -> Authorization | None:
-        """`GET /claims/authorizations` — re-read an authorization; `None` if the server knows nothing."""
+        """`GET /claims/authorizations` — re-read an authorization; `None` if the server knows nothing.
+
+        **Either identifier is enough.** Both were required here, which mattered because a caller that
+        stored only the token — which is what `authorize` hands back and what `reject` takes — could
+        not read the record back at all. UAT answers `token` alone and `guid` alone (2026-12-03).
+        """
+        if not (token.strip() or guid.strip()):
+            raise RequestValidationError(
+                [Violation("token", "pass token or guid; DHA identifies an authorization by either")]
+            )
         return await self._gateway.get(token, guid, PatientId.of(patient) if patient else None)
 
     async def list(self, patient: PatientId | str) -> tuple[Authorization, ...]:
-        """`GET /claims/authorizations?beneficiary_code=…` — every authorization for a beneficiary (undocumented; live on UAT).
+        """`GET /claims/authorizations?beneficiary_code=…` — **DHA has withdrawn this.**
 
-        Use it to find a dangling PENDING authorization (which blocks the OTP path) and `reject` it.
+        Undocumented and live until recently; as of UAT 2026-12-03 it answers *400 missing required
+        fields: kindly provide guid or token to fetch an authorization*. Adding a `status` filter does
+        not help, and neither does `patient_id`. What remains is the single-record lookup, which now
+        takes either identifier alone — so a beneficiary's authorizations can no longer be discovered,
+        only re-read once you already hold a token or guid.
+
+        **The recovery path it existed for still works, differently.** To clear a dangling `PENDING`
+        authorization that is blocking the OTP route, call `authorize()` again: DHA answers with the
+        blocking record itself, token and all, and that token is what `reject()` takes.
+
+        Kept, and still attempted against the server, so a restored endpoint needs no release. Callers
+        should expect `BadRequestError` and have a fallback — NaCare's `start_visit` already does.
         """
         return await self._gateway.list(PatientId.of(patient))
 

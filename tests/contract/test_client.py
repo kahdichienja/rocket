@@ -4,6 +4,7 @@ import respx
 
 from sha_claim import AsyncSHAClient, IdentificationType, SHAClaimError
 from sha_claim.domain.money import Money
+from sha_claim.errors import RequestValidationError
 from sha_claim.settings import SHASettings
 from tests.conftest import load_fixture
 
@@ -396,6 +397,30 @@ async def test_consent_list_filters_out_other_beneficiaries(settings: SHASetting
     async with AsyncSHAClient(settings) as sha:
         listed = await sha.consent.list("CR0000000000000-0")
     assert [a.guid for a in listed] == [mine["guid"]]
+
+
+@respx.mock
+async def test_authorization_lookup_takes_either_identifier(settings: SHASettings) -> None:
+    """UAT 2026-12-03 answers `token` alone and `guid` alone; empty params read as absent.
+
+    This mattered: a caller holding only the token — what `authorize` returns and what `reject`
+    takes — used to send `guid=` empty beside it and be refused for a field it had never had.
+    """
+    root = settings.api_root
+    respx.post(f"{root}/tenants/token").mock(
+        return_value=httpx.Response(200, json={"access_token": "T", "expires_in": 3600})
+    )
+    record = load_fixture("authorization_pending.json")
+    route = respx.get(f"{root}/claims/authorizations").mock(return_value=httpx.Response(200, json=[record]))
+    async with AsyncSHAClient(settings) as sha:
+        assert await sha.consent.get(token="TOKENONLY") is not None
+        assert dict(route.calls.last.request.url.params) == {"token": "TOKENONLY"}
+
+        assert await sha.consent.get(guid=record["guid"]) is not None
+        assert dict(route.calls.last.request.url.params) == {"guid": record["guid"]}
+
+        with pytest.raises(RequestValidationError, match="token or guid"):
+            await sha.consent.get()
 
 
 @respx.mock

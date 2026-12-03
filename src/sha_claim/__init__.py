@@ -51,6 +51,8 @@ from sha_claim.domain.claim import (
     PayerClaimRecord,
     Submission,
     VirtualClaim,
+    dispensing_blockers,
+    sendable_dispensing,
 )
 from sha_claim.domain.codes import (
     DocumentType,
@@ -80,12 +82,14 @@ from sha_claim.domain.enums import (
     ClaimWorkflowState,
     CoverageStatus,
     DischargeReason,
+    DispenseStatus,
     DoctorConsentRequestType,
     EligibilityStatus,
     IdentificationType,
     ModeOfArrival,
     NextOfKinIdType,
     PaymentMechanism,
+    PrescriptionStatus,
     ServiceType,
 )
 from sha_claim.domain.facility import (
@@ -192,7 +196,7 @@ from sha_claim.settings import Environment, SHASettings, Timeouts
 #: message insisting the right version was the wrong one. Deriving it from package metadata instead looked
 #: tempting and is worse: an editable checkout reports whatever it was last installed as (`0.1.0.dev0`
 #: here), so the guard would then reject every development environment.
-__version__ = "0.1.58"
+__version__ = "0.1.59"
 
 __all__ = [
     "ANY_FINGER",
@@ -241,6 +245,7 @@ __all__ = [
     "Discharge",
     "DischargeReason",
     "Dispense",
+    "DispenseStatus",
     "DispensedProduct",
     "DoctorConsentRequest",
     "DoctorConsentRequestType",
@@ -318,6 +323,7 @@ __all__ = [
     "PreauthRequest",
     "Preauthorization",
     "Prescription",
+    "PrescriptionStatus",
     "ProtocolCode",
     "ProtocolLine",
     "RateLimitedError",
@@ -362,9 +368,11 @@ __all__ = [
     "canonical_scheme",
     "clear_facility",
     "current_facility",
+    "dispensing_blockers",
     "facility_scope",
     "is_pomsf_scheme",
     "policy_year_for",
     "scheme_base",
     "scheme_family",
+    "sendable_dispensing",
 ]

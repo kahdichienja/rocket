@@ -2,6 +2,77 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.59] — 2026-12-03
+
+### Added
+- **`prescription_status` and `dispense_status` on a claim line — DHA's "PHC Dispensing", live
+  2026-12-04.** Facilities must now report, per visit, whether a prescription was written and whether
+  the medicines were handed over. `NewClaimLine.prescription_status` / `.dispense_status` and the
+  matching `ClaimSession.add_line` keywords carry them, as the new `PrescriptionStatus` and
+  `DispenseStatus` enums.
+
+  **Almost everything the changelog says about these fields is wrong, and UAT was asked rather than
+  believed** (2026-12-03, one day before go-live, against a UHC member on `SHA-12-001`):
+
+  * **The values take a space, not an underscore.** DHA documents `NOT_ISSUED`. The server answers
+    *invalid dispense_status "NOT_ISSUED": must be ISSUED, NOT ISSUED or PARTIALLY ISSUED*. Case
+    matters too — `not issued` is refused identically. Shipping the documented spelling would have
+    failed every PHC line in the country on the first day.
+  * **The two fields have different vocabularies**, which is why they are two enums.
+    `prescription_status` takes `ISSUED` or `NOT ISSUED`. `dispense_status` also takes
+    **`PARTIALLY ISSUED`**, which appears in no DHA document whatsoever and is the only way a facility
+    that dispensed part of a prescription can say so.
+  * **They are all-or-nothing.** *"dispense_status is required when prescription_status is sent"*, and
+    the same sentence the other way round. `NewClaimLine` refuses one without the other rather than
+    spending a round trip — and a combined call's diagnoses and attachments roll back with the refusal.
+  * **The pair may be repeated on every line of a claim.** Four lines each carrying it were accepted,
+    which settles how to send a per-visit answer through a per-line field.
+  * **Nothing is echoed back.** `preview()` returns the lines without either status, so there is
+    nothing for `ClaimLine` to parse and no way to read back what was filed.
+
+### Known defect in DHA's API
+- **A visit that issued no prescription cannot be reported at all.** `prescription_status=NOT ISSUED`
+  is answered with *"dispense_status must be NOT APPLICABLE when no prescription was issued"* — and the
+  decoder then refuses `NOT APPLICABLE`, at every spelling tried (`NOT APPLICABLE`, `NOT_APPLICABLE`,
+  `Not Applicable`, `NA`, `N/A`). The business layer demands a value the decoder rejects, so half of
+  what DHA asked facilities to start reporting on 04/12 is unsendable.
+
+  `DispenseStatus.NOT_APPLICABLE` is modelled anyway, because the server names it as mandatory and will
+  presumably accept it once repaired. `dispensing_blockers()` reports the deadlock **without raising**,
+  so the day DHA fixes its decoder no caller is held back by a stale SDK; `NewClaimLine` still enforces
+  the stated rule, so nobody sends a combination DHA has said in writing it will not take.
+
+- **`sendable_dispensing()`** — the honest answer and the sendable answer, kept apart. While the
+  decoder refuses `NOT APPLICABLE`, a PHC visit that issued no prescription can send nothing and have
+  the line accepted, or send the truth and have the line refused. This returns the first *together
+  with the `Blocker` saying what was dropped*, so a caller degrades loudly:
+
+      prescription, dispense, dropped = sendable_dispensing(p, d)
+      for blocker in dropped:
+          log.warning("dispensing status not filed: %s", blocker.message)
+
+  Deliberately not something `add_line` does by itself. Dropping a facility's answer is a reporting
+  decision, and a library that made it silently would leave a desk believing it had reported a
+  stock-out it had not. When DHA repairs the decoder this returns the pair unchanged and the blockers
+  go empty, with no change at the call site.
+
+### Fixed
+- **`consent.get()` takes either identifier, not both.** It required `token` *and* `guid`, and sent
+  whichever it lacked as an empty parameter — which the server reads as absent and refuses. So a
+  caller holding only the token (what `authorize` returns, and what `reject` takes) could not read
+  the record back at all. UAT answers `token` alone and `guid` alone; empties are now dropped.
+
+### Changed
+- **`consent.list()` no longer has a server to call.** `GET /claims/authorizations?beneficiary_code=…`
+  answers *400 missing required fields: kindly provide guid or token to fetch an authorization* as of
+  UAT 2026-12-03; a `status` filter does not help and neither does `patient_id`. The beneficiary-wide
+  *listing* is gone, while the single-record lookup remains.
+
+  The method is kept and still reaches the server, so a restored endpoint needs no release. What it
+  existed for still works by another route, and the docstring now says so: **to clear a dangling
+  `PENDING` authorization, call `authorize()` again** — DHA answers with the blocking record, token
+  and all, and that token is what `reject()` takes. Verified end to end on UAT.
+
 ## [0.1.58] — 2026-11-27
 
 ### Changed

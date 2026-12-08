@@ -39,6 +39,57 @@ def test_interventions_page_and_service_type_rule() -> None:
     assert consultation.service_type_for_authorization is ServiceType.CAPITATION
 
 
+def test_every_published_price_is_read_not_just_the_overall_one() -> None:
+    """DHA prices inpatient care per KEPH level, so `overallTariff` is 0 where the money really is.
+
+    The capture this is built from is a PHC sub-benefit whose every figure is 0, so the row below is
+    the same payload re-priced the way UAT returns a PMF critical care code: nothing overall, the
+    real rate under `kephLevelTarriff` (DHA's spelling, with the extra r), and the level ladder
+    beside it. Before these fields were parsed the picker could only say "Fee For Service".
+    """
+    page = Page[InterventionWire].model_validate(load_fixture("interventions.json"))
+    raw = page.results[0].model_dump(by_alias=True)
+    priced = mappers.to_intervention_coverage(
+        InterventionWire.model_validate(
+            {
+                **raw,
+                "code": "PMF-03-001",
+                "paymentMechanism": "FEE FOR SERVICE",
+                "overallTariff": "0",
+                "kephLevelTarriff": "28000",
+                "fallBackOverallTariff": "25000",
+                "level4Tariff": "22400",
+                "level5Tariff": "28000",
+                "level6Tariff": "33600",
+                "globalPeriod": "0",
+            }
+        )
+    )
+    assert priced.overall_tariff == Money.kes(0)
+    assert priced.keph_level_tariff == Money.kes(28000)
+    assert priced.fallback_tariff == Money.kes(25000)
+    # Zero rungs are dropped: a 0 is DHA saying "not offered at that level", not a price of nothing.
+    assert priced.level_tariffs == {"4": Money.kes(22400), "5": Money.kes(28000), "6": Money.kes(33600)}
+    assert priced.global_period == 0
+
+
+def test_the_spelling_fix_would_not_empty_the_level_tariff() -> None:
+    """`kephLevelTarriff` is misspelt on the wire. Both spellings read, so a fix stays silent."""
+    fixed = mappers.to_intervention_coverage(
+        InterventionWire.model_validate({"code": "X", "kephLevelTariff": "1500"})
+    )
+    assert fixed.keph_level_tariff == Money.kes(1500)
+
+
+def test_absent_prices_are_none_rather_than_zero() -> None:
+    """Nothing published must not read as a price of nothing — the UI decides to stay silent on it."""
+    bare = mappers.to_intervention_coverage(InterventionWire.model_validate({"code": "X"}))
+    assert bare.keph_level_tariff is None
+    assert bare.fallback_tariff is None
+    assert bare.level_tariffs == {}
+    assert bare.global_period is None
+
+
 def test_pending_authorization_maps() -> None:
     a = mappers.to_authorization(AuthorizationWire.model_validate(load_fixture("authorization_pending.json")))
     assert a.status is AuthorizationStatus.PENDING

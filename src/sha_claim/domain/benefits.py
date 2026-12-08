@@ -98,6 +98,34 @@ class InterventionCoverage:
     requires_optical_preauth: bool = False
     is_multisession: bool = False
     """Renal and oncology courses: priced per session rather than per visit."""
+    keph_level_tariff: Money | None = None
+    """What this service pays at the asking facility's KEPH level.
+
+    The figure a desk actually wants, and for most inpatient services the only one populated:
+    DHA prices per level, so `overall_tariff` reads 0 on fee-for-service interventions that
+    certainly have a price. Every PMF critical care code is like this, which is why a picker
+    reading `overall_tariff` alone shows a mechanism name where it could show money.
+    """
+    fallback_tariff: Money | None = None
+    """DHA's own fallback when the level rate is absent. Read last, never first."""
+    level_tariffs: Mapping[str, Money] = field(default_factory=dict, compare=False)
+    """The 2-6 ladder, keyed by level as a string. Only levels DHA priced above zero appear.
+
+    Kept whole rather than reduced to our own level: the same service at another level is what a
+    referral is weighed against, and the ladder is published whether or not anything reads it.
+    """
+    tariff_per_additional_kilometer: Money | None = None
+    """Ambulance only: charged per kilometre past the included distance."""
+    global_period: int | None = None
+    """DHA's own global period for this intervention — **carried, not yet used.**
+
+    Worth stating plainly, because `sha/globalPeriod.ts` in NaCare says the catalogue publishes no
+    duration and keeps a configured 24/72-hour table instead. That was read off the claim payload,
+    which indeed has no such field; this one does. The unit is undocumented and every capture to
+    date reads 0, so nothing consumes it: a wrong unit here would silently move the window a
+    maternity bill is judged against. Confirm against a live delivery code (24/72 means hours, 1/3
+    means days) before anything reads it.
+    """
     extra: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @property

@@ -180,6 +180,14 @@ def to_intervention_coverage(w: InterventionWire) -> InterventionCoverage:
         needs_doctor_authorization=w.needs_doctor_authorization,
         access_point=w.access_point,
         overall_tariff=_money(w.overall_tariff),
+        # The three prices DHA publishes, each kept as sent. Which one a screen shows is a display
+        # decision and is made once, in the UI's tariff helper — not here, where it would be made
+        # twice and differently.
+        keph_level_tariff=_money(w.keph_level_tariff),
+        fallback_tariff=_money(w.fallback_overall_tariff),
+        level_tariffs=_level_tariffs(w),
+        tariff_per_additional_kilometer=_money(w.tariff_per_additional_kilometer),
+        global_period=_whole_number(w.global_period),
         applicable_schemes=tuple(w.applicable_schemes),
         fund=w.fund,
         sub_benefit_code=w.sub_benefit_code,
@@ -631,6 +639,34 @@ def _patient(cr_number: str) -> PatientId | None:
     try:
         return PatientId(cr_number) if cr_number.strip() else None
     except ValueError:
+        return None
+
+
+def _level_tariffs(w: InterventionWire) -> dict[str, Money]:
+    """The KEPH 2-6 ladder, zeroes dropped.
+
+    A zero here is not a price of nothing: it is DHA saying this service is not offered, or not
+    priced, at that level. Keeping it would put "KES 0" on a screen beside real figures, so the
+    level simply does not appear.
+    """
+    ladder = {
+        "2": w.level2_tariff,
+        "3": w.level3_tariff,
+        "4": w.level4_tariff,
+        "5": w.level5_tariff,
+        "6": w.level6_tariff,
+    }
+    priced = ((level, _money(raw)) for level, raw in ladder.items())
+    return {level: money for level, money in priced if money is not None and money.amount > 0}
+
+
+def _whole_number(raw: str | float | int | None) -> int | None:
+    """DHA sends numbers as strings as often as not; `None` where there is no usable figure."""
+    if raw is None or raw == "":
+        return None
+    try:
+        return int(Decimal(str(raw)))
+    except (InvalidOperation, ValueError):
         return None
 
 

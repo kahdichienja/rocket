@@ -32,6 +32,42 @@ class InterventionWire(WireModel):
     needs_manual_preauth_approval: bool = False
     needs_doctor_authorization: bool = False
     overall_tariff: str | float | int | None = None  # UAT sends "0", the portal example sends 0
+    #: The rate for the **asking facility's** KEPH level, and the one that is usually populated.
+    #:
+    #: DHA prices most inpatient services per level, not per service, which is why `overallTariff`
+    #: comes back "0" on a fee-for-service intervention that plainly has a price — every PMF critical
+    #: care code does. Reading only `overallTariff` is how a picker shows "Fee For Service" where it
+    #: could show the money.
+    #:
+    #: DHA spells it `kephLevelTarriff`, with the extra r. Both spellings are accepted so a fix on
+    #: their side does not silently empty this field.
+    keph_level_tariff: str | float | int | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "kephLevelTarriff", "kephLevelTariff", "keph_level_tarriff", "keph_level_tariff"
+        ),
+    )
+    #: What DHA falls back to when the level-specific rate is absent. Last of the three, never first.
+    fallback_overall_tariff: str | float | int | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "fallBackOverallTariff", "fallbackOverallTariff", "fall_back_overall_tariff"
+        ),
+    )
+    #: The whole level 2-6 ladder, published on every intervention. Kept so a screen can show what the
+    #: same service pays at another level — a referral decision reads it, and a desk querying its own
+    #: rate wants to see the ladder it sits in.
+    level2_tariff: str | float | int | None = None
+    level3_tariff: str | float | int | None = None
+    level4_tariff: str | float | int | None = None
+    level5_tariff: str | float | int | None = None
+    level6_tariff: str | float | int | None = None
+    #: Ambulance only: charged on top per kilometre beyond the included distance.
+    tariff_per_additional_kilometer: str | float | int | None = None
+    #: DHA **does** publish a global period here, which NaCare's own 24/72-hour table was written
+    #: because the catalogue was believed not to carry one. The unit is not documented and every
+    #: capture so far reads 0, so this is carried and not yet consumed: see `InterventionCoverage`.
+    global_period: str | float | int | None = None
     fund: str = ""
     sub_benefit_code: str = ""
     applicable_schemes: list[str] = Field(default_factory=list)

@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.60] — 2026-12-08
+
+### Added
+- **The other six tariff fields DHA publishes on every intervention.** `InterventionCoverage`
+  carried `overall_tariff` alone, and for inpatient care that field is `"0"` — DHA prices a bed per
+  KEPH level, not per service, so the money was in fields nothing parsed. A screen asking what a
+  service costs was told nothing and fell back to printing the payment mechanism.
+
+  Now mapped: `keph_level_tariff`, `fallback_tariff`, `level_tariffs` (the level 2-6 ladder, keyed by
+  level), `tariff_per_additional_kilometer` and `global_period`.
+
+  **Read off UAT on 2026-12-08, against POMSF critical care:**
+
+  * **`kephLevelTarriff` is misspelt on the wire**, with the extra `r`. Both spellings are accepted
+    as aliases, so a fix at DHA's end stays silent here.
+  * **All three scalar tariffs can be zero while the service is still priced.** Every POMSF critical
+    care code (`PMF-03-001` ICU through `PMF-03-005` burns) returns `overallTariff`,
+    `kephLevelTarriff` and `fallBackOverallTariff` all `"0"`, with `level4Tariff` 3,360,
+    `level5Tariff` 3,920 and `level6Tariff` 4,480. Reading any single field — or all three — finds no
+    price. The ladder is the only place it exists.
+  * **A zero rung is dropped rather than recorded.** It is DHA saying the service is not offered at
+    that level, not a price of nothing, and keeping it would let a caller quote free care.
+  * **`globalPeriod` is carried but deliberately unused.** It arrives on every intervention and has
+    read `0` in every capture so far, and DHA documents no unit — whether `24` means hours or `1`
+    means days is unresolved. Mapped so a caller can see it; not interpreted, because interpreting
+    it would mean guessing which.
+
 ## [0.1.59] — 2026-12-03
 
 ### Added

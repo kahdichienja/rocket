@@ -59,6 +59,12 @@ class ClaimLineWire(WireModel):
     line_copay: Number = None
     scheme_code: str = ""
     charge_date: str = ""
+    # The period the line was billed over. DHA fills these from the intervention's billing period, and
+    # they are what its date validation complains about ("the service dates for this per diem
+    # intervention overlap") — so a claim refused over dates could not be read against the dates it was
+    # refused for, because this was the one part of the line the SDK dropped.
+    bill_from: str = ""
+    bill_to: str = ""
     is_active: bool = True
     doctor_name: str = ""
     # What SHA worked out for this line. `nhif_rebate_amount` keeps the pre-SHA name on the wire.

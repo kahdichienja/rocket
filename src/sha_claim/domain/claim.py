@@ -120,6 +120,10 @@ class ClaimLine:
     copay: Money | None = None
     scheme_code: str = ""
     charge_date: date | None = None
+    #: The period this line was billed over, as DHA holds it. Set by DHA from the intervention's
+    #: billing period, never by us — `add_line` takes a `charge_date` and no period at all.
+    bill_from: datetime | None = None
+    bill_to: datetime | None = None
     is_active: bool = True
     doctor_name: str = ""
     #: What SHA settles on this line, and what it leaves to the patient. SHA computes both; we never send them.

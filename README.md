@@ -8,7 +8,7 @@ claims (`smart_access`). Async-first, typed, framework-free — `httpx` and `pyd
 pip install sha-claim
 ```
 
-> **Status: `0.1.58`, production-proven.** Implements all published endpoints across the DHA AfyaConnect
+> **Status: `0.1.62`, production-proven.** Implements all published endpoints across the DHA AfyaConnect
 > HIE eClaims API, Shared Health Record (SHR), Callbacks, Minors Biometrics, and Smart Access private
 > health claims. In production across outpatient clinics and tertiary hospitals in Kenya.
 > See [CHANGELOG.md](CHANGELOG.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

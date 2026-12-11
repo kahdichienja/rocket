@@ -346,6 +346,8 @@ def to_claim_line(w: ClaimLineWire) -> ClaimLine:
         copay=_money(w.line_copay),
         scheme_code=w.scheme_code,
         charge_date=parse_date(w.charge_date),
+        bill_from=parse_datetime(w.bill_from),
+        bill_to=parse_datetime(w.bill_to),
         is_active=w.is_active,
         doctor_name=w.doctor_name,
         rebate_amount=_money(w.nhif_rebate_amount),

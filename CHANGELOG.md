@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.62] — 2026-12-11
+
+### Added
+- **A claim line now carries the period it was billed over.** DHA sends `bill_from` and `bill_to` on
+  every line of a claim and `to_claim_line` dropped both — which made a whole class of refusal
+  unanswerable, because the dates DHA argues about were the one part of the line that never reached a
+  caller:
+
+      Validation failed: The service dates for this per diem intervention overlap. Please ensure each
+      service period starts after the previous one ends. Affected codes: [SHA-03-001:From 2026-12-07
+      to 2026-12-11]
+
+  Seen on HMP-TEST/00556/2026, 2026-12-11. Read-only: `add_line` has no period field, and DHA fills
+  both from the intervention's own billing period.
+
+### Fixed
+- **DHA's unset timestamp is no longer carried through as a date.** `0001-01-01T00:00:00Z` is how DHA
+  writes "none" — a line with no billing period has it, and so does an intervention that has not
+  started accruing — and it parses perfectly well, which is the trap. `parse_datetime` now returns
+  `None` for it, so a caller is told the period is unknown rather than shown the year 1 and left to
+  compute a two-thousand-year stay from it.
+
 ## [0.1.61] — 2026-12-11
 
 ### Fixed

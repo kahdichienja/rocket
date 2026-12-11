@@ -209,3 +209,40 @@ def test_claim_line_carries_what_sha_settled_and_what_it_left_the_patient() -> N
     assert line.sponsor_net == Money.kes(Decimal("4500"))
     assert line.patient_net == Money.kes(Decimal("500"))
     assert line.benefit_exceeded
+
+
+def test_claim_line_carries_the_period_dha_billed_it_over() -> None:
+    """The period is what DHA's date validation refuses a claim over, so the line has to carry it.
+
+    A claim sent back for *"the service dates for this per diem intervention overlap"* could not be
+    read against the dates it was refused for: DHA sends `bill_from`/`bill_to` on every line and this
+    mapper dropped both.
+    """
+    line = mappers.to_claim_line(
+        ClaimLineWire.model_validate(
+            {
+                "id": "L9",
+                "intervention_code": "SHA-03-001",
+                "quantity": 1,
+                "unit_price": 28000,
+                "bill_from": "2026-12-07T08:00:00Z",
+                "bill_to": "2026-12-11T08:00:00Z",
+            }
+        )
+    )
+    assert line.bill_from is not None and line.bill_from.day == 7
+    assert line.bill_to is not None and line.bill_to.day == 11
+
+
+def test_dha_null_timestamp_is_no_timestamp() -> None:
+    """`0001-01-01T00:00:00Z` is DHA's way of writing "unset", and it parses — which is the trap.
+
+    Carried through, a line with no period reaches the screen dated in the year 1 and a stay computed
+    off it runs for two millennia.
+    """
+    line = mappers.to_claim_line(
+        ClaimLineWire.model_validate(
+            {"id": "L10", "intervention_code": "SHA-03-001", "bill_from": "0001-01-01T00:00:00Z"}
+        )
+    )
+    assert line.bill_from is None

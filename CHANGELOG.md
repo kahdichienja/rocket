@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.61] — 2026-12-11
+
+### Fixed
+- **`edit_line` never sent the consent token, so DHA refused every call.** `PATCH
+  /claims/lines/edit` was built with `line_id`, `quantity` and `unit_price` and nothing else, while
+  every other write on a claim carries `consent_token` — `add_line` and `add_attachment` both send
+  it. DHA answers the call without it:
+
+      invalid request: consent token is missing
+
+  Seen on UAT on 2026-12-11, bringing a per-diem line down from four days to one.
+
+  That edit is the only way such a line can be corrected. A second line under the same per-diem
+  intervention is refused by name — *"failed to add claim line item: intervention_code: Only one
+  line per diem is allowed"* (trace `e4b1997349a01160db3a9c1f428fb047`) — and deleting the line does
+  not remove the charge: DHA re-prices whichever line is left under that intervention to
+  `accruedPerDiemDays × rate`, so a four-day accrual simply moves onto the next line.
+
+  `edit_line` now takes the token, as `ClaimSession` already holds it; callers of the gateway and
+  the port pass it through. Note DHA's own precondition is unchanged and is not something this fixes:
+  the edit is documented as *allowed only on RESUBMISSION, and amounts may only adjust downward*.
+
 ## [0.1.60] — 2026-12-08
 
 ### Added

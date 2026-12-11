@@ -151,8 +151,8 @@ class FakeGateway:
     async def remove_line(self, token: ConsentToken, line: LineGuid) -> None:
         self._rec("remove_line", token, line)
 
-    async def edit_line(self, edit: LineEdit) -> ClaimLine:
-        self._rec("edit_line", edit)
+    async def edit_line(self, token: ConsentToken, edit: LineEdit) -> ClaimLine:
+        self._rec("edit_line", token, edit)
         return ClaimLine(edit.line, None, "", "", Decimal(1), None, None, None)
 
     async def add_attachment(

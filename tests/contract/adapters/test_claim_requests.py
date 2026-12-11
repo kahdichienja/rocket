@@ -200,8 +200,19 @@ def test_json_mutations_carry_token_and_codes() -> None:
 
 
 def test_edit_line_sends_only_changed_fields() -> None:
-    assert requests.edit_line(LineEdit(LineGuid("L"), quantity=2)).json == {"line_id": "L", "quantity": 2}
-    assert requests.edit_line(LineEdit(LineGuid("L"), unit_price=Money.kes("9.5"))).json == {
+    """Only what changed, and always the consent token.
+
+    The token was missing, and DHA refuses the call without it — *"invalid request: consent token is
+    missing"*, 2026-12-11, trying to bring a per-diem line from four days down to one. Every other
+    write on a claim carries it; this one did not.
+    """
+    assert requests.edit_line(TOKEN, LineEdit(LineGuid("L"), quantity=2)).json == {
+        "consent_token": TOKEN.value,
+        "line_id": "L",
+        "quantity": 2,
+    }
+    assert requests.edit_line(TOKEN, LineEdit(LineGuid("L"), unit_price=Money.kes("9.5"))).json == {
+        "consent_token": TOKEN.value,
         "line_id": "L",
         "unit_price": "9.50",
     }

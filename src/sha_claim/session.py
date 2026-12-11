@@ -254,7 +254,7 @@ class ClaimSession:
             )
         except ValueError as exc:
             raise RequestValidationError([Violation("line", str(exc))]) from exc
-        return await self._gateway.edit_line(edit)
+        return await self._gateway.edit_line(self.consent_token, edit)
 
     # ── attachments ──
 

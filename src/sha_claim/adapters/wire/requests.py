@@ -323,8 +323,16 @@ def remove_line(token: ConsentToken, line: LineGuid) -> WireRequest:
     return WireRequest("PATCH", "/claims/lines", json={"consent_token": token.value, "line_guid": line.value})
 
 
-def edit_line(edit: LineEdit) -> WireRequest:
-    body: dict[str, object] = {"line_id": edit.line.value}
+def edit_line(token: ConsentToken, edit: LineEdit) -> WireRequest:
+    """`PATCH /claims/lines/edit`.
+
+    Carries the consent token like every other write on a claim. It was sent without one, and DHA
+    answers that with *"invalid request: consent token is missing"* — seen 2026-12-11 trying to
+    bring a per-diem line down from four days to one, which is the only way that line can be
+    corrected (`add_line` under the same intervention is refused: "Only one line per diem is
+    allowed"). The field name is DHA's own, the same one `add_line` and `add_attachment` use.
+    """
+    body: dict[str, object] = {"consent_token": token.value, "line_id": edit.line.value}
     if edit.quantity is not None:
         body["quantity"] = edit.quantity
     if edit.unit_price is not None:

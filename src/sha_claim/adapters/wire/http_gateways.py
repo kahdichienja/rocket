@@ -410,8 +410,8 @@ class HttpVirtualClaimGateway:
     async def remove_line(self, token: ConsentToken, line: LineGuid) -> None:
         raise_for_status(await self._transport.send(requests.remove_line(token, line)))
 
-    async def edit_line(self, edit: LineEdit) -> ClaimLine:
-        response = await self._transport.send(requests.edit_line(edit))
+    async def edit_line(self, token: ConsentToken, edit: LineEdit) -> ClaimLine:
+        response = await self._transport.send(requests.edit_line(token, edit))
         return mappers.to_claim_line(parse_as(ClaimLineWire, response))
 
     async def add_attachment(

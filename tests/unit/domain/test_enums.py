@@ -23,3 +23,17 @@ def test_documented_enums_are_strict() -> None:
 
     with pytest.raises(ValueError):
         ServiceType("DAYCARE")
+
+
+def test_regulation_body_is_dhas_whole_list() -> None:
+    """DHA's own six, in its own words.
+
+    Its practitioner registry refuses anything else with
+    ``Accepted regulator values: nck, pck, coc, hrimb, kmpdc, ppb``. This enum held four, so a
+    physiotherapist (``PCK``) or a health records officer (``HRIMB``) could not be named as the
+    practitioner at all and the claim was rejected. Anything narrower than DHA's list is this SDK
+    deciding who may treat a patient.
+    """
+    from sha_claim.domain.codes import RegulationBody
+
+    assert {body.value for body in RegulationBody} == {"KMPDC", "COC", "NCK", "PPB", "PCK", "HRIMB"}

@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.63] — 2026-12-22
+
+### Added
+- **The two regulators DHA accepts that this SDK did not.** `RegulationBody` held four of DHA's six,
+  so a physiotherapist or a health records officer could not be named as the practitioner at all —
+  the desk picked the nearest wrong regulator and DHA rejected the claim:
+
+      failed to add doctor to claim ... with regulator NCK ... record not found locally.
+      Accepted regulator values: nck, pck, coc, hrimb, kmpdc, ppb.
+
+  Seen on claim 4EPCEE3JWC, 2026-12-22. Added `PCK` (Physiotherapy Council of Kenya) and `HRIMB`
+  (Health Records and Information Managers Board), which makes the enum DHA's list exactly. A
+  regulator DHA accepts and this SDK does not is a claim nobody can file, so the enum follows DHA
+  rather than deciding for itself who may treat a patient.
+
 ## [0.1.62] — 2026-12-11
 
 ### Added

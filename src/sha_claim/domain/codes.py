@@ -50,15 +50,25 @@ class ProtocolCode(Identifier):
 class RegulationBody(StrEnum):
     """Professional regulator that issued a practitioner's registration.
 
-    DHA's four. `PPB` — the Pharmacy and Poisons Board — was missing, which left no way to name a
-    pharmacist as the practitioner on a prescription or a dispense, the one place they are most likely
-    to be the practitioner.
+    DHA's six, and the list is DHA's own words: its practitioner registry refuses anything else with
+    ``Accepted regulator values: nck, pck, coc, hrimb, kmpdc, ppb``.
+
+    This held four until a claim was rejected for naming the wrong regulator, because the two that
+    were absent had no stand-in: ``PCK`` — the Physiotherapy Council of Kenya — and ``HRIMB`` — the
+    Health Records and Information Managers Board. ``PPB``, the Pharmacy and Poisons Board, had been
+    added earlier for the same reason, so that a pharmacist could be the practitioner on a
+    prescription or a dispense.
+
+    Anything narrower than DHA's list is this service deciding who may treat a patient, which is not
+    its decision to make: a regulator DHA accepts and we do not is a claim nobody can file.
     """
 
     KMPDC = "KMPDC"
     COC = "COC"
     NCK = "NCK"
     PPB = "PPB"
+    PCK = "PCK"
+    HRIMB = "HRIMB"
 
 
 class DocumentType(StrEnum):

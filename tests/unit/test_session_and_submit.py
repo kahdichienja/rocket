@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -51,6 +51,7 @@ from sha_claim.domain.identifiers import (
 from sha_claim.domain.money import Money
 from sha_claim.domain.practitioner import PractitionerRef
 from sha_claim.domain.preauth import DoctorConsentRequest, PreauthItem, Preauthorization, PreauthRequest
+from sha_claim.domain.preauth_chain import EarlyDischargeQuote, EarlyDischargeRequest, FirstChargeType
 from sha_claim.domain.prescription import (
     Dispense,
     DispensedProduct,
@@ -231,8 +232,10 @@ class FakePreauths:
         self.calls.append(("create", (token, request)))
         return preauth()
 
-    async def list(self, token: ConsentToken) -> tuple[Preauthorization, ...]:
-        self.calls.append(("list", (token,)))
+    async def list(
+        self, token: ConsentToken, intervention: InterventionCode | None = None
+    ) -> tuple[Preauthorization, ...]:
+        self.calls.append(("list", (token,) if intervention is None else (token, intervention)))
         return (preauth(),)
 
     async def remove_diagnosis(
@@ -246,9 +249,28 @@ class FakePreauths:
     ) -> None:
         self.calls.append(("remove_doctor", (token, intervention, registration_number)))
 
-    async def cancel(self, token: ConsentToken, intervention: InterventionCode) -> Preauthorization:
-        self.calls.append(("cancel", (token, intervention)))
+    async def cancel(
+        self, token: ConsentToken, intervention: InterventionCode, preauth_guid: str | None = None
+    ) -> Preauthorization:
+        self.calls.append(
+            ("cancel", (token, intervention) if preauth_guid is None else (token, intervention, preauth_guid))
+        )
         return preauth()
+
+    async def calculate_early_discharge(self, request: EarlyDischargeRequest) -> EarlyDischargeQuote:
+        self.calls.append(("early_discharge", (request,)))
+        return EarlyDischargeQuote(
+            amount_to_bill=Money(Decimal("17000"), "KES"),
+            original_preauth_amount=Money(Decimal("21000"), "KES"),
+            original_first_charge=Money(Decimal("10000"), "KES"),
+            revised_first_charge=Money(Decimal("6000"), "KES"),
+            first_charge_reduction=Money(Decimal("4000"), "KES"),
+            first_charge_type=FirstChargeType.THRESHOLD,
+            authorized_per_diem_days=5,
+            actual_per_diem_days=3,
+            authorized_discharge_date=None,
+            actual_discharge_date=None,
+        )
 
     async def request_doctor_consent(self, token: ConsentToken, request: DoctorConsentRequest) -> str:
         self.calls.append(("doctor_consent", (token, request)))
@@ -467,6 +489,34 @@ async def test_preauth_flow_through_session() -> None:
     ) and request.estimated_total == Money.kes(30000)
     assert pa.calls[5][1][1].request_type.value == "PREAUTH_DOCTOR_APPROVAL_REQUEST"
     assert gw.calls == []
+
+
+async def test_linked_preauth_chain_through_session() -> None:
+    """DHA's inpatient workflow: read one chain, bill it against a named pre-auth, cancel by guid."""
+    gw, pa = FakeGateway(), FakePreauths()
+    s = ClaimSession(gateways(claims=gw, preauths=pa), TOKEN)
+
+    await s.preauths("pmf-07-001")
+    await s.add_line("PMF-07-001", Money.kes("8000"), preauth_guid="9ffacf4a")
+    await s.cancel_preauth("PMF-07-001", preauth_guid=" ab3d889c ")
+    quote = await s.early_discharge_quote("3f2a9c1e", date(2026, 11, 6), admission_date=date(2026, 11, 1))
+
+    assert pa.calls[0] == ("list", (TOKEN, InterventionCode("PMF-07-001")))
+    assert gw.calls[0][1][1].preauth_guid == "9ffacf4a"
+    assert pa.calls[1] == ("cancel", (TOKEN, InterventionCode("PMF-07-001"), "ab3d889c"))
+    request = pa.calls[2][1][0]
+    assert (request.preauth_guid, request.actual_discharge_date) == ("3f2a9c1e", date(2026, 11, 6))
+    assert quote.amount_to_bill == Money.kes(17000)
+
+
+async def test_linked_line_with_a_date_and_a_backwards_discharge_are_refused_locally() -> None:
+    gw, pa = FakeGateway(), FakePreauths()
+    s = ClaimSession(gateways(claims=gw, preauths=pa), TOKEN)
+    with pytest.raises(RequestValidationError):
+        await s.add_line("PMF-07-001", Money.kes("8000"), charge_date=date(2026, 11, 20), preauth_guid="g")
+    with pytest.raises(RequestValidationError):
+        await s.early_discharge_quote("g", date(2026, 11, 1), admission_date=date(2026, 11, 6))
+    assert gw.calls == [] and pa.calls == []
 
 
 async def test_preauth_local_validation() -> None:

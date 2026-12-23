@@ -231,6 +231,10 @@ class PreauthStatus(LenientStrEnum):
     CLARIFICATION_AFTER_AUTOMATIC_CHECKS = "CLARIFICATION_AFTER_AUTOMATIC_CHECKS"
     #: Approved. The only state in which a line may be billed against it.
     FINALISED = "FINALISED"
+    #: Approved once, then **superseded by a later approval in the same chain** — DHA's linked
+    #: inpatient pre-auths (2026-12-23). Each extension carries the chain's running total, so the one
+    #: before it is spent the moment the extension is approved. Never bill against it.
+    FINALISED_UTILISED = "FINALISED_UTILISED"
     REJECTED = "REJECTED"
     #: Rare: a previously finalised pre-auth revoked on later audit.
     REJECTED_AFTER_APPROVAL = "REJECTED_AFTER_APPROVAL"

@@ -46,6 +46,7 @@ from sha_claim.domain.preauth import (
     Preauthorization,
     PreauthRequest,
 )
+from sha_claim.domain.preauth_chain import EarlyDischargeQuote, EarlyDischargeRequest
 from sha_claim.domain.prescription import (
     Dispense,
     DispensedProduct,
@@ -185,6 +186,7 @@ class ClaimSession:
         attachments: Sequence[LineAttachment] = (),
         prescription_status: PrescriptionStatus | None = None,
         dispense_status: DispenseStatus | None = None,
+        preauth_guid: str | None = None,
     ) -> ClaimLine:
         """`POST /claims/lines` — bill an item on the visit.
 
@@ -210,6 +212,11 @@ class ClaimSession:
         The wire values carry **spaces, not underscores** (`NOT ISSUED`), contrary to DHA's changelog,
         and `dispense_status` has a `PARTIALLY ISSUED` that no DHA document mentions. See
         `DispenseStatus` for the pairing rules and for the one case DHA cannot presently accept at all.
+
+        **An intervention flagged `links_approved_preauths` is billed once per chain**, against its latest
+        approved pre-auth: pass that guid as `preauth_guid` (`latest_billable_preauth` finds it) and no
+        `charge_date` — the line takes its period from the pre-auth. Sent without one, DHA refuses with
+        "there is no approved preauth for intervention …"; that refusal is left to the server.
         """
         code = InterventionCode.of(intervention)
         blockers = self.claim.line_blockers(code, unit_price) if self.claim is not None else ()
@@ -229,6 +236,7 @@ class ClaimSession:
                 attachments=tuple(attachments),
                 prescription_status=prescription_status,
                 dispense_status=dispense_status,
+                preauth_guid=preauth_guid,
             )
         except ValueError as exc:
             raise RequestValidationError([Violation("line", str(exc))]) from exc
@@ -460,9 +468,17 @@ class ClaimSession:
             raise RequestValidationError([Violation("preauth", str(exc))]) from exc
         return await self._preauths.create(self.consent_token, request)
 
-    async def preauths(self) -> tuple[Preauthorization, ...]:
-        """`GET /preauths` — pre-authorisations linked to this claim."""
-        return await self._preauths.list(self.consent_token)
+    async def preauths(
+        self, intervention: InterventionCode | str | None = None
+    ) -> tuple[Preauthorization, ...]:
+        """`GET /preauths` — pre-authorisations linked to this claim.
+
+        With `intervention`, only that intervention's, in chain order (`ordering=approval_sequence`) —
+        what `latest_billable_preauth` reads to find the approval a linked chain is billed against.
+        """
+        return await self._preauths.list(
+            self.consent_token, InterventionCode.of(intervention) if intervention is not None else None
+        )
 
     async def remove_preauth_diagnosis(
         self, icd: Icd11Code | str, intervention: InterventionCode | str
@@ -479,8 +495,33 @@ class ClaimSession:
             self.consent_token, InterventionCode.of(intervention), registration_number
         )
 
-    async def cancel_preauth(self, intervention: InterventionCode | str) -> Preauthorization:
-        return await self._preauths.cancel(self.consent_token, InterventionCode.of(intervention))
+    async def cancel_preauth(
+        self, intervention: InterventionCode | str, *, preauth_guid: str | None = None
+    ) -> Preauthorization:
+        """`POST /preauths/cancel`. Name `preauth_guid` where it is known: without it DHA cancels the first
+        cancellable pre-auth for the intervention, which in a linked chain may not be the one meant.
+        Cancelling an approved extension makes the approval before it live again."""
+        return await self._preauths.cancel(
+            self.consent_token,
+            InterventionCode.of(intervention),
+            preauth_guid.strip() if preauth_guid else None,
+        )
+
+    async def early_discharge_quote(
+        self, preauth_guid: str, actual_discharge_date: date, *, admission_date: date | None = None
+    ) -> EarlyDischargeQuote:
+        """`POST /claims/early-discharge/calculate` — what to bill for a stay that ended early.
+
+        Call after discharge and before submitting, when the patient left before the pre-auth's authorised
+        end date; bill `amount_to_bill` on the line. `preauth_guid` must be an approved pre-auth. DHA's
+        refusals here are 400s (`CLAIM-400`) whose messages say exactly what is wrong — a discharge after
+        the authorised end, an admission date that does not match — so they are passed through as such.
+        """
+        try:
+            request = EarlyDischargeRequest(preauth_guid, actual_discharge_date, admission_date)
+        except ValueError as exc:
+            raise RequestValidationError([Violation("early_discharge", str(exc))]) from exc
+        return await self._preauths.calculate_early_discharge(request)
 
     async def request_doctor_consent(
         self,

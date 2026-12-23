@@ -36,6 +36,8 @@ class ClaimInterventionWire(WireModel):
     accrued_per_diem_amount: Number = None
     accrued_per_diem_days: int | None = None
     keph_level_tarrif: Number = None  # SHA's spelling
+    # True where this intervention is billed as linked pre-auth chains (inpatient workflow, 2026-12-23).
+    links_approved_preauths: bool = False
 
 
 class ClaimDiagnosisWire(WireModel):

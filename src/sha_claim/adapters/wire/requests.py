@@ -46,6 +46,7 @@ from sha_claim.domain.identifiers import (
 )
 from sha_claim.domain.practitioner import PractitionerRef
 from sha_claim.domain.preauth import DoctorConsentRequest, PreauthRequest
+from sha_claim.domain.preauth_chain import EarlyDischargeRequest
 from sha_claim.domain.prescription import DispenseRequest, MedicationOrder, PrescriptionRequest
 from sha_claim.domain.shr import ShrConsentRequest, ShrConsentTokenValue, ShrReferralQuery
 from sha_claim.errors import RequestValidationError, Violation
@@ -273,6 +274,9 @@ def add_line(token: ConsentToken, line: NewClaimLine) -> WireRequest:
         form["prescription_status"] = line.prescription_status.value
     if line.dispense_status is not None:
         form["dispense_status"] = line.dispense_status.value
+    # Linked pre-auth chains: the line names the approval it bills, and carries no dates of its own.
+    if line.preauth_guid is not None:
+        form["preauth_guid"] = line.preauth_guid
     if line.practitioner is not None:
         form["practitioner_identification_type"] = line.practitioner.identification_type.value
         form["practitioner_identification_number"] = line.practitioner.identification_number
@@ -490,8 +494,17 @@ def create_preauth(token: ConsentToken, request: PreauthRequest) -> WireRequest:
     )
 
 
-def list_preauths(token: ConsentToken) -> WireRequest:
-    return WireRequest("GET", "/preauths", params={"consent_token": token.value})
+def list_preauths(token: ConsentToken, intervention: InterventionCode | None = None) -> WireRequest:
+    """`GET /preauths` — every pre-auth on the claim, or one intervention's chain in approval order.
+
+    `ordering=approval_sequence` is DHA's own query for reading a chain (inpatient workflow, 2026-12-23);
+    it only means something within one intervention, so it is sent only with `intervention_code`.
+    """
+    params = {"consent_token": token.value}
+    if intervention is not None:
+        params["intervention_code"] = intervention.value
+        params["ordering"] = "approval_sequence"
+    return WireRequest("GET", "/preauths", params=params)
 
 
 def remove_preauth_diagnosis(
@@ -516,12 +529,31 @@ def remove_preauth_doctor(
     )
 
 
-def cancel_preauth(token: ConsentToken, intervention: InterventionCode) -> WireRequest:
-    return WireRequest(
-        "POST",
-        "/preauths/cancel",
-        json={"consent_token": token.value, "intervention_code": intervention.value},
-    )
+def cancel_preauth(
+    token: ConsentToken, intervention: InterventionCode, preauth_guid: str | None = None
+) -> WireRequest:
+    """`POST /preauths/cancel`. Without `preauth_guid` DHA cancels the *first cancellable* pre-auth for
+    the intervention — in a chain, not necessarily the one meant. Name it whenever it is known."""
+    body = {"consent_token": token.value, "intervention_code": intervention.value}
+    if preauth_guid:
+        body["preauth_guid"] = preauth_guid
+    return WireRequest("POST", "/preauths/cancel", json=body)
+
+
+def calculate_early_discharge(request: EarlyDischargeRequest) -> WireRequest:
+    """`POST /claims/early-discharge/calculate` — camelCase body, unlike the rest of eClaims.
+
+    The path is DHA's curl example on the UAT middleware. Their guide also prints a singular
+    `/claim/early-discharge/calculate` "on the claims-engine host"; the plural is the one shown against
+    the same base URL every other call here uses. Pinned by a contract test so a correction is one line.
+    """
+    body: dict[str, str] = {
+        "preAuthClaimId": request.preauth_guid,
+        "actualDischargeDate": request.actual_discharge_date.isoformat(),
+    }
+    if request.admission_date is not None:
+        body["admissionDate"] = request.admission_date.isoformat()
+    return WireRequest("POST", "/claims/early-discharge/calculate", json=body)
 
 
 def doctor_consent(token: ConsentToken, request: DoctorConsentRequest) -> WireRequest:

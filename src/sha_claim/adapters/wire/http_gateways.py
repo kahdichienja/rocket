@@ -41,7 +41,11 @@ from sha_claim.adapters.wire.schemas.eligibility import EligibilityWire
 from sha_claim.adapters.wire.schemas.emergency import EmergencyProtocolWire
 from sha_claim.adapters.wire.schemas.facility import FacilityRecordWire, FacilitySearchWire
 from sha_claim.adapters.wire.schemas.files import DownloadLinkWire, StoredFileWire
-from sha_claim.adapters.wire.schemas.preauth import DoctorConsentWire, PreauthorizationWire
+from sha_claim.adapters.wire.schemas.preauth import (
+    DoctorConsentWire,
+    EarlyDischargeWire,
+    PreauthorizationWire,
+)
 from sha_claim.adapters.wire.schemas.prescription import DispenseWire, PrescriptionWire
 from sha_claim.adapters.wire.schemas.registry import HealthWorkerWire, PatientContactWire, PatientRecordWire
 from sha_claim.adapters.wire.schemas.shr import (
@@ -122,6 +126,7 @@ from sha_claim.domain.identifiers import (
 )
 from sha_claim.domain.practitioner import HealthWorker, PractitionerRef
 from sha_claim.domain.preauth import DoctorConsentRequest, Preauthorization, PreauthRequest
+from sha_claim.domain.preauth_chain import EarlyDischargeQuote, EarlyDischargeRequest
 from sha_claim.domain.prescription import Dispense, DispenseRequest, Prescription, PrescriptionRequest
 from sha_claim.domain.registry import PatientContact, PatientRecord
 from sha_claim.domain.shr import (
@@ -479,8 +484,10 @@ class HttpPreauthGateway:
         response = await self._transport.send(requests.create_preauth(token, request))
         return mappers.to_preauthorization(parse_as(PreauthorizationWire, response))
 
-    async def list(self, token: ConsentToken) -> tuple[Preauthorization, ...]:
-        response = await self._transport.send(requests.list_preauths(token))
+    async def list(
+        self, token: ConsentToken, intervention: InterventionCode | None = None
+    ) -> tuple[Preauthorization, ...]:
+        response = await self._transport.send(requests.list_preauths(token, intervention))
         raise_for_status(response)
         payload = response.json()
         # Observed on UAT: a page `{pageSize, results}`; the portal documents a bare object. Accept both.
@@ -508,9 +515,15 @@ class HttpPreauthGateway:
             )
         )
 
-    async def cancel(self, token: ConsentToken, intervention: InterventionCode) -> Preauthorization:
-        response = await self._transport.send(requests.cancel_preauth(token, intervention))
+    async def cancel(
+        self, token: ConsentToken, intervention: InterventionCode, preauth_guid: str | None = None
+    ) -> Preauthorization:
+        response = await self._transport.send(requests.cancel_preauth(token, intervention, preauth_guid))
         return mappers.to_preauthorization(parse_as(PreauthorizationWire, response))
+
+    async def calculate_early_discharge(self, request: EarlyDischargeRequest) -> EarlyDischargeQuote:
+        response = await self._transport.send(requests.calculate_early_discharge(request))
+        return mappers.to_early_discharge_quote(parse_as(EarlyDischargeWire, response))
 
     async def request_doctor_consent(self, token: ConsentToken, request: DoctorConsentRequest) -> str:
         response = await self._transport.send(requests.doctor_consent(token, request))

@@ -56,6 +56,10 @@ class ClaimIntervention:
     accrued_per_diem: Money | None = None
     #: The daily rate for this facility's KEPH level. SHA returns 0 where no rate is published for it.
     keph_level_tariff: Money | None = None
+    #: Billed as **linked pre-auth chains** (DHA's inpatient workflow, 2026-12-23): one line per chain,
+    #: against its latest approved pre-auth, named by `NewClaimLine.preauth_guid` and carrying no dates.
+    #: See `sha_claim.domain.preauth_chain`.
+    links_approved_preauths: bool = False
     extra: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @property
@@ -389,6 +393,12 @@ class NewClaimLine:
     Pairs with `prescription_status` under rules the server enforces and `DispenseStatus` documents —
     including one, `prescription_status=NOT ISSUED`, that DHA's own decoder currently makes unsendable.
     """
+    preauth_guid: str | None = None
+    """The approved pre-auth this line is billed against — required for an intervention SHA flags
+    `links_approved_preauths`, where a chain is billed once against its latest `FINALISED` pre-auth
+    (`latest_billable_preauth`). Such a line takes its dates from the pre-auth, so `charge_date` must
+    be left unset. DHA answers an unknown guid with "Linked preauth <guid> was not found."
+    """
 
     def __post_init__(self) -> None:
         if Decimal(self.quantity) <= 0:
@@ -408,6 +418,16 @@ class NewClaimLine:
         # 400 names neither the line nor the claim, so an unpriced service is caught here instead.
         if self.unit_price.amount <= 0:
             raise ValueError("unit_price must be greater than 0")
+        if self.preauth_guid is not None:
+            if not self.preauth_guid.strip():
+                raise ValueError("preauth_guid cannot be blank; leave it unset for an unlinked line")
+            # DHA's linked-preauth guide: "do not send line dates for a linked intervention" — the line
+            # takes the chain's period from the pre-auth it names.
+            if self.charge_date is not None:
+                raise ValueError(
+                    "a line billed against a linked pre-auth takes its dates from it; drop charge_date"
+                )
+            object.__setattr__(self, "preauth_guid", self.preauth_guid.strip())
         object.__setattr__(self, "service_name", self.service_name.strip())
         object.__setattr__(self, "service_identifier", self.service_identifier.strip())
 

@@ -43,7 +43,7 @@ from sha_claim.adapters.wire.schemas.eligibility import CoverageWire, Eligibilit
 from sha_claim.adapters.wire.schemas.emergency import EmergencyProtocolWire
 from sha_claim.adapters.wire.schemas.facility import FacilityRecordWire
 from sha_claim.adapters.wire.schemas.files import DownloadLinkWire, StoredFileWire
-from sha_claim.adapters.wire.schemas.preauth import PreauthorizationWire
+from sha_claim.adapters.wire.schemas.preauth import EarlyDischargeWire, PreauthorizationWire
 from sha_claim.adapters.wire.schemas.prescription import DispenseWire, DosageWire, PrescriptionWire
 from sha_claim.adapters.wire.schemas.registry import HealthWorkerWire, PatientContactWire, PatientRecordWire
 from sha_claim.adapters.wire.schemas.shr import (
@@ -123,6 +123,7 @@ from sha_claim.domain.identifiers import (
 from sha_claim.domain.money import Money
 from sha_claim.domain.practitioner import HealthWorker
 from sha_claim.domain.preauth import Preauthorization
+from sha_claim.domain.preauth_chain import EarlyDischargeQuote, FirstChargeType
 from sha_claim.domain.prescription import Dispense, Dosage, Prescription
 from sha_claim.domain.registry import Dependant, OtherIdentification, PatientContact, PatientRecord
 from sha_claim.domain.shr import (
@@ -317,6 +318,7 @@ def to_claim_intervention(w: ClaimInterventionWire) -> ClaimIntervention:
         accrued_per_diem_days=w.accrued_per_diem_days or 0,
         accrued_per_diem=_money(w.accrued_per_diem_amount),
         keph_level_tariff=_money(w.keph_level_tarrif),
+        links_approved_preauths=w.links_approved_preauths,
         extra=w.unmodelled(),
     )
 
@@ -429,7 +431,26 @@ def to_preauthorization(w: PreauthorizationWire) -> Preauthorization:
         countdown=w.countdown,
         is_elective=w.is_elective,
         record_id=w.id,
+        approval_sequence=w.approval_sequence,
         preauth_notes=_notes_text(w.preauth_notes),
+        extra=w.unmodelled(),
+    )
+
+
+def to_early_discharge_quote(w: EarlyDischargeWire) -> EarlyDischargeQuote:
+    return EarlyDischargeQuote(
+        amount_to_bill=_money(w.amount_to_bill),
+        original_preauth_amount=_money(w.original_pre_auth_amount),
+        original_first_charge=_money(w.original_first_charge),
+        revised_first_charge=_money(w.revised_first_charge),
+        first_charge_reduction=_money(w.first_charge_reduction),
+        first_charge_type=FirstChargeType.parse(w.first_charge_type),
+        authorized_per_diem_days=w.authorized_per_diem_days,
+        actual_per_diem_days=w.actual_per_diem_days,
+        authorized_discharge_date=parse_date(w.authorized_discharge_date),
+        actual_discharge_date=parse_date(w.actual_discharge_date),
+        intervention_code=_intervention(w.intervention_code),
+        civil_servant=w.civil_servant,
         extra=w.unmodelled(),
     )
 

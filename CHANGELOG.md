@@ -2,6 +2,38 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.64] — 2026-12-23
+
+### Added
+- **DHA's linked inpatient pre-auths.** From 2026-12-23 an intervention SHA flags
+  `links_approved_preauths` (POMSF's `PMF-07-001` first) is approved as a chain: an admission pre-auth,
+  then one extension at a time, each carrying the running total. It is billed **once per chain**, against
+  the latest approved pre-auth, and DHA refuses the discharge until it is:
+
+      failed to discharge patient: Kindly bill Management of medical cases (Public Officers Medical
+      Service Fund) (PMF-07-001) against its latest approved preauth 435dafd4-… before discharging.
+
+  The SDK could not express any of it. Now:
+  - `ClaimIntervention.links_approved_preauths` and `Preauthorization.approval_sequence` are read.
+  - `NewClaimLine.preauth_guid` / `session.add_line(..., preauth_guid=)` names the approval a line bills;
+    with it, `charge_date` is refused, since the line takes its period from the pre-auth.
+  - `session.preauths(intervention)` reads one chain in DHA's order (`ordering=approval_sequence`).
+  - `latest_billable_preauth` and `billable_preauths` pick the live approval of each chain.
+  - `session.cancel_preauth(code, preauth_guid=)`: without a guid DHA cancels the *first* cancellable one.
+  - `session.early_discharge_quote(...)` → `EarlyDischargeQuote`: DHA's reprice for a stay that ended
+    before its authorised end (`POST /claims/early-discharge/calculate`; the guide also prints a singular
+    `/claim/` path, still to be confirmed on UAT).
+  - `unbilled_chain_in(message)` reads the discharge refusal back into the intervention and guid to bill.
+  - `DocumentType.PROFORMA_INVOICE`, which DHA requires (with `CASE_SUMMARY`) on every extension.
+  - The guide is copied into `docs/api/eclaims--linked-preauths.md` and pinned by
+    `test_linked_preauths.py`.
+
+### Fixed
+- **`FINALISED_UTILISED` read as approved.** `Preauthorization.is_approved` matched `FINALIS`, so a
+  pre-auth a later extension had replaced looked billable — billing a chain twice, or against a spent
+  approval. Added `PreauthStatus.FINALISED_UTILISED` and `Preauthorization.is_utilised`; `is_approved`
+  is False for it.
+
 ## [0.1.63] — 2026-12-22
 
 ### Added

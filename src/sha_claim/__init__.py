@@ -132,6 +132,15 @@ from sha_claim.domain.preauth import (
     RenalDetails,
     SurgicalDetails,
 )
+from sha_claim.domain.preauth_chain import (
+    EarlyDischargeQuote,
+    EarlyDischargeRequest,
+    FirstChargeType,
+    UnbilledChain,
+    billable_preauths,
+    latest_billable_preauth,
+    unbilled_chain_in,
+)
 from sha_claim.domain.preauth_vocabulary import (
     AnaesthesiaType,
     CarcinomaStaging,
@@ -196,7 +205,7 @@ from sha_claim.settings import Environment, SHASettings, Timeouts
 #: message insisting the right version was the wrong one. Deriving it from package metadata instead looked
 #: tempting and is worse: an editable checkout reports whatever it was last installed as (`0.1.0.dev0`
 #: here), so the guard would then reject every development environment.
-__version__ = "0.1.63"
+__version__ = "0.1.64"
 
 __all__ = [
     "ANY_FINGER",
@@ -252,6 +261,8 @@ __all__ = [
     "DocumentType",
     "Dosage",
     "DownloadLink",
+    "EarlyDischargeQuote",
+    "EarlyDischargeRequest",
     "ElectivePreauth",
     "Eligibility",
     "EligibilityStatus",
@@ -268,6 +279,7 @@ __all__ = [
     "FacilityRecord",
     "FacilityScope",
     "FileId",
+    "FirstChargeType",
     "FundLimit",
     "HealthWorker",
     "Icd11Code",
@@ -358,6 +370,7 @@ __all__ = [
     "Timeouts",
     "TransportError",
     "TreatmentSetting",
+    "UnbilledChain",
     "UnexpectedResponseError",
     "UtilizationBalance",
     "VerificationRequest",
@@ -365,14 +378,17 @@ __all__ = [
     "__version__",
     "activate_facility",
     "belongs_to_scheme",
+    "billable_preauths",
     "canonical_scheme",
     "clear_facility",
     "current_facility",
     "dispensing_blockers",
     "facility_scope",
     "is_pomsf_scheme",
+    "latest_billable_preauth",
     "policy_year_for",
     "scheme_base",
     "scheme_family",
     "sendable_dispensing",
+    "unbilled_chain_in",
 ]

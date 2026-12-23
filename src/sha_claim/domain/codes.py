@@ -101,6 +101,9 @@ class DocumentType(StrEnum):
     POST_SERVICE_IMAGING_REPORT = "POST_SERVICE_IMAGING_REPORT"
     PRE_SERVICE_IMAGING_REPORT = "PRE_SERVICE_IMAGING_REPORT"
     PREAUTH_FORM = "PREAUTH_FORM"
+    #: Required, with `CASE_SUMMARY`, on every length-of-stay extension of a linked inpatient pre-auth
+    #: (DHA, 2026-12-23): "Cannot submit the length of stay extension, missing the following documents".
+    PROFORMA_INVOICE = "PROFORMA_INVOICE"
     PRESCRIPTION = "PRESCRIPTION"
     REQUEST_FORM_BY_RELEVANT_CONSULTANT = "REQUEST_FORM_BY_RELEVANT_CONSULTANT"
     RHESUS_FACTOR = "RHESUS_FACTOR"

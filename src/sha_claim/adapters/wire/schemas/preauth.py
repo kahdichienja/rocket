@@ -38,6 +38,25 @@ class PreauthorizationWire(WireModel):
     #: Read-only. There is no elective *endpoint* and no elective field on the create request — the whole
     #: published surface (48 endpoints) has neither — so SHA decides this, not the facility.
     is_elective: bool = False
+    #: Position in a linked pre-auth chain: 1 for the admission, then 2, 3… per extension.
+    approval_sequence: int | None = None
+
+
+class EarlyDischargeWire(WireModel):
+    """`POST /claims/early-discharge/calculate` — amounts are KES numbers, dates `yyyy-MM-dd`."""
+
+    intervention_code: str = ""
+    amount_to_bill: Number = None
+    original_pre_auth_amount: Number = None
+    original_first_charge: Number = None
+    revised_first_charge: Number = None
+    first_charge_reduction: Number = None
+    first_charge_type: str = ""
+    authorized_per_diem_days: int | None = None
+    actual_per_diem_days: int | None = None
+    authorized_discharge_date: str = ""
+    actual_discharge_date: str = ""
+    civil_servant: bool | None = None
 
 
 class DoctorConsentWire(WireModel):

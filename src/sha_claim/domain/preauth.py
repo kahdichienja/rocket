@@ -305,6 +305,13 @@ class Preauthorization:
     and SHA marks it elective itself.
     """
     record_id: int | None = None
+    approval_sequence: int | None = None
+    """Where this sits in a chain of linked pre-auths: 1 for the admission, 2 for its first extension…
+
+    Only interventions SHA flags `links_approved_preauths` chain (DHA's inpatient workflow of
+    2026-12-23). A switch away and back starts a new chain at 1 again, so the number orders one chain;
+    it does not identify it. None where SHA sent none.
+    """
     preauth_notes: str = ""
     """SHA's own words about this pre-auth, flattened to one line.
 
@@ -336,8 +343,22 @@ class Preauthorization:
         status = self.status.strip().upper()
         if any(word in status for word in ("REJECT", "DECLIN", "CANCEL", "EXPIR")):
             return False
+        # `FINALISED_UTILISED` is an approval a later one in the same chain has replaced. It carries
+        # `FINALIS`, and reading it as approved would bill a chain twice — or against a spent pre-auth.
+        if self.is_utilised:
+            return False
         granted = any(word in status for word in ("APPROV", "FINALIS", "FINALIZ"))
         return granted and not any(w in status for w in ("PENDING", "AWAIT", "REQUEST"))
+
+    @property
+    def is_utilised(self) -> bool:
+        """Approved, then superseded by a later approval in its chain (`FINALISED_UTILISED`).
+
+        The extension that replaced it carries its amount forward, so billing this one as well asks SHA
+        for the same nights twice.
+        """
+        status = self.status.strip().upper()
+        return "UTILISED" in status or "UTILIZED" in status
 
     @property
     def needs_clarification(self) -> bool:

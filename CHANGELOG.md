@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com), versioning: [SemVer](https://semver.org).
 
+## [0.1.65] — 2026-12-23
+
+### Changed
+- **Package author is Agoo Clinton.** The `authors` field said "NaCare", which PyPI showed as the
+  package's credit. No code changes.
+
 ## [0.1.64] — 2026-12-23
 
 ### Added
